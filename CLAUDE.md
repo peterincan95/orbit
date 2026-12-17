@@ -1,0 +1,12 @@
+# Globe Visual
+
+Template for cinematic globes, meant to be copied into new projects. README.md has the file map, data layer API and texture pipeline.
+
+- Look settings live in `src/config.js` and UI text in `src/strings.js` (Peter writes the copy). The dev editor loads on the dev server only. Use the `carto-dev-editor` skill when adding features.
+- Keep `src/globe/` free of page code and frameworks.
+- Peter's choices: no camera tilt for now; the sun is fixed to the Earth (the slider is time of day); zoom stops when the globe just covers the screen; realistic base, slightly graded so data stands out; desktop first, phones supported.
+- The globe is drawn by one full-screen shader (ray against sphere), not a mesh. Data layers go in a second scene over an invisible depth sphere.
+- Textures sample with explicit gradients (`textureGrad`), which avoids a seam at the date line. Keep that when adding maps.
+- It must stay smooth on Intel integrated graphics at 1080p. Check with `__globe.measure()` on the dev server; times vary a lot with the GPU's clock, so take medians.
+- `Data/` and `Inspo/` are not in git.
+- Commit only when asked. Nothing is published.

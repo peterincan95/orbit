@@ -1,0 +1,22 @@
+{
+  "name": "globe-visual",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "textures": "python -P -u scripts/prep_textures.py && node scripts/encode_textures.mjs"
+  },
+  "dependencies": {
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "carto-dev-editor": "file:../carto-dev-editor",
+    "ktx2-encoder": "^0.6.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4"
+  }
+}

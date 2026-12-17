@@ -1,0 +1,176 @@
+// Loads the globe's textures in three steps: a small preview, the 4k base
+// images, then (on desktop) the detail tiles as layers of array textures.
+// Everything but the preview stays compressed in graphics memory.
+import {
+  ClampToEdgeWrapping, DataArrayTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace,
+  RedFormat, RepeatWrapping, RGBA_BPTC_Format, RGBA_ETC2_EAC_Format, RGBA_S3TC_DXT5_Format, Texture, TextureLoader,
+  type CompressedTexture, type WebGLRenderer,
+} from "three";
+import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import { CONFIG } from "../config.js";
+
+const PATH = "textures/";
+const TILE = 2048;
+const LEVELS = 5;   // coarser levels come from the base images
+const DETAIL = { day: 32, relief: 8, sky: 8 } as const;
+type Detail = keyof typeof DETAIL;
+
+const pixel = (r: number, g: number, b: number, a: number) => {
+  const texture = new DataTexture(new Uint8Array([r, g, b, a]), 1, 1);
+  texture.needsUpdate = true;
+  return texture;
+};
+
+export class GlobeTextures {
+  readonly uniforms = {
+    dayMap: { value: pixel(0, 0, 0, 255) as Texture },
+    reliefMap: { value: pixel(128, 128, 128, 128) as Texture },
+    skyMap: { value: pixel(0, 0, 0, 0) as Texture },
+    seaMap: { value: pixel(60, 60, 60, 255) as Texture },
+    bordersMap: { value: pixel(0, 0, 0, 255) as Texture },
+    dayTiles: { value: new DataArrayTexture() },
+    reliefTiles: { value: new DataArrayTexture() },
+    skyTiles: { value: new DataArrayTexture() },
+    /** 0–1, how far the detail tiles have faded in */
+    detailFade: { value: 0 },
+    /** 1 once day.a holds the water mask (the preview has none) */
+    baseReady: { value: 0 },
+  };
+  detailReady = false;
+  memory = 0;   // bytes of graphics memory
+  private loader = new KTX2Loader();
+  private handles: WebGLTexture[] = [];
+  private bordersRequested = false;
+  private disposed = false;
+
+  constructor(private renderer: WebGLRenderer, private wake: () => void) {
+    this.loader.detectSupport(renderer);   // three.js bundles the decoder itself
+  }
+
+  async load() {
+    const preview = new TextureLoader().loadAsync(`${PATH}preview.webp`).then((texture) => {
+      if (this.uniforms.baseReady.value) return;
+      texture.flipY = false;
+      texture.wrapS = RepeatWrapping;
+      this.uniforms.dayMap.value = texture;
+      this.wake();
+    }).catch(() => undefined);
+
+    const [day, relief, sky, sea] = await Promise.all(["day", "relief", "sky", "sea"].map((name) => this.base(`${name}-base`)));
+    await preview;
+    if (this.disposed) return;
+    this.uniforms.dayMap.value = day;
+    this.uniforms.reliefMap.value = relief;
+    this.uniforms.skyMap.value = sky;
+    this.uniforms.seaMap.value = sea;
+    this.uniforms.baseReady.value = 1;
+    this.wake();
+    if (this.wantsDetail()) await this.loadDetail();
+  }
+
+  private wantsDetail() {
+    const phone = matchMedia("(pointer: coarse)").matches && Math.min(screen.width, screen.height) < 700;
+    return CONFIG.performance.detailTextures && !phone;
+  }
+
+  private async base(name: string): Promise<CompressedTexture> {
+    const texture = await this.loader.loadAsync(`${PATH}${name}.ktx2`);
+    texture.colorSpace = LinearSRGBColorSpace;   // the shader decodes sRGB itself
+    texture.wrapS = RepeatWrapping;
+    texture.wrapT = ClampToEdgeWrapping;
+    texture.magFilter = LinearFilter;
+    texture.minFilter = LinearMipmapLinearFilter;
+    texture.anisotropy = this.anisotropy();
+    texture.needsUpdate = true;
+    for (const level of texture.mipmaps ?? []) this.memory += level.data.byteLength;
+    return texture;
+  }
+
+  private anisotropy() {
+    return Math.min(CONFIG.performance.anisotropy, this.renderer.capabilities.getMaxAnisotropy());
+  }
+
+  // Tiles go straight into array textures, one per frame, so nothing stalls
+  private async loadDetail() {
+    const jobs = (Object.keys(DETAIL) as Detail[]).flatMap((set) =>
+      Array.from({ length: DETAIL[set] }, (_, layer) => ({ set, layer })));
+    const arrays = new Map<Detail, WebGLTexture>();
+    let supported = true;
+    const work = async () => {
+      for (let job = jobs.shift(); job && supported && !this.disposed; job = jobs.shift()) {
+        const tile = await this.loader.loadAsync(`${PATH}${job.set}_${String(job.layer).padStart(2, "0")}.ktx2`);
+        await new Promise((resolve) => requestAnimationFrame(resolve));
+        if (this.disposed) return;
+        supported &&= this.uploadTile(arrays, job.set, job.layer, tile);
+        tile.dispose();
+      }
+    };
+    await Promise.all([work(), work(), work(), work()]);
+    if (!supported || this.disposed) return;
+    for (const [set, handle] of arrays) {
+      const texture = new DataArrayTexture();
+      // Hand three.js the finished texture: it only ever binds it
+      const properties = this.renderer.properties.get(texture) as Record<string, unknown>;
+      properties.__webglTexture = handle;
+      properties.__webglInit = true;
+      this.uniforms[`${set}Tiles`].value = texture;
+    }
+    this.detailReady = true;
+    this.wake();
+  }
+
+  private uploadTile(arrays: Map<Detail, WebGLTexture>, set: Detail, layer: number, tile: CompressedTexture): boolean {
+    const gl = this.renderer.getContext() as WebGL2RenderingContext;
+    const formats: Record<number, number> = {
+      [RGBA_BPTC_Format]: 0x8e8c, [RGBA_S3TC_DXT5_Format]: 0x83f3, [RGBA_ETC2_EAC_Format]: 0x9278,
+    };
+    const format = formats[tile.format as number];
+    if (!format) return false;   // uncompressed would need too much memory
+    let handle = arrays.get(set);
+    if (!handle) {
+      handle = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, handle);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, LEVELS, format, TILE, TILE, DETAIL[set]);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      const aniso = gl.getExtension("EXT_texture_filter_anisotropic");
+      if (aniso) gl.texParameterf(gl.TEXTURE_2D_ARRAY, aniso.TEXTURE_MAX_ANISOTROPY_EXT, this.anisotropy());
+      arrays.set(set, handle);
+      this.handles.push(handle);
+    }
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, handle);
+    gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+    tile.mipmaps!.slice(0, LEVELS).forEach((level, i) => {
+      const data = level.data as Uint8Array;
+      gl.compressedTexSubImage3D(gl.TEXTURE_2D_ARRAY, i, 0, 0, layer, level.width, level.height, 1, format, data);
+      this.memory += data.byteLength;
+    });
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
+    this.renderer.resetState();
+    return true;
+  }
+
+  /** Borders are off by default, so they load the first time they're shown. */
+  loadBorders() {
+    if (this.bordersRequested) return;
+    this.bordersRequested = true;
+    new TextureLoader().load(`${PATH}borders.webp`, (texture) => {
+      texture.format = RedFormat;
+      texture.flipY = false;
+      texture.wrapS = RepeatWrapping;
+      texture.anisotropy = this.anisotropy();
+      this.uniforms.bordersMap.value = texture;
+      this.wake();
+    });
+  }
+
+  dispose() {
+    this.disposed = true;
+    const gl = this.renderer.getContext();
+    for (const handle of this.handles) gl.deleteTexture(handle);
+    for (const uniform of Object.values(this.uniforms)) if (uniform.value instanceof Texture) uniform.value.dispose();
+    this.loader.dispose();
+  }
+}

@@ -1,0 +1,285 @@
+// The globe itself, drawn per pixel: each pixel's ray is met with the ground,
+// the cloud layer and the atmosphere in one shader, so the edge is exact at
+// any size and nothing is drawn twice. Output is linear light (HDR); alpha is
+// how much of the background (stars) still shows.
+import { AddEquation, Color, CustomBlending, OneFactor, SrcAlphaFactor, Vector2, Vector3, type PerspectiveCamera } from "three";
+import { CONFIG } from "../config.js";
+import { ATMOSPHERE_GLSL, INTEGRATE_GLSL, SUNLIGHT_GLSL, type Atmosphere } from "./atmosphere";
+import { DEG } from "./geo";
+import { Pass } from "./pass";
+import type { GlobeTextures } from "./textures";
+
+const FRAGMENT = /* glsl */ `
+precision highp float;
+precision highp sampler2D;
+precision highp sampler2DArray;
+in vec2 uv;
+out vec4 color;
+
+uniform vec3 eye, eyeRight, eyeUp, eyeForward;   // right and up reach the screen's edges
+uniform vec3 sun;
+uniform vec3 sunLight;
+uniform vec2 sunDisc;        // radius in radians, brightness
+
+uniform sampler2D dayMap, reliefMap, skyMap, seaMap, bordersMap, skyTable;
+uniform sampler2DArray dayTiles, reliefTiles, skyTiles;
+uniform float detailFade, baseReady;
+
+uniform vec4 landLook;       // brightness, saturation, contrast, relief
+uniform vec3 landTint;
+uniform vec3 deepColor, shallowColor;
+uniform vec4 oceanLook;      // depth contrast, imagery, glint, roughness
+uniform float glintVariation;
+uniform vec4 cloudLook;      // opacity, coverage, softness, brightness
+uniform vec4 cloudShape;     // height, shadow, relief, drift (turns)
+uniform vec3 cloudColor;
+uniform vec4 lightsLook;     // brightness, core, glow, blocked by cloud
+uniform vec3 lightsColor, nightAmbient;
+uniform vec2 airLook;        // brightness, sky light
+uniform vec4 borderLook;     // rgb, opacity
+${ATMOSPHERE_GLSL}
+${SUNLIGHT_GLSL}
+${INTEGRATE_GLSL}
+
+vec2 mapUv(vec3 n) {
+  return vec2(atan(n.x, n.z) / (2.0 * PI) + 0.5, 0.5 - asin(clamp(n.y, -1.0, 1.0)) / PI);
+}
+
+// Detail tiles: 2048 px layers with a 16 px gutter. Coarse views, and tiles
+// not loaded yet, use the base image.
+vec4 globeMap(sampler2D base, sampler2DArray tiles, vec2 grid, vec2 p, vec2 dx, vec2 dy) {
+  vec2 perTile = grid * 2016.0 / 2048.0;
+  vec2 gx = dx * perTile, gy = dy * perTile;
+  float a = length(gx) * 2048.0, b = length(gy) * 2048.0;
+  float lod = log2(max(max(min(a, b), max(a, b) / 8.0), 1e-4));
+  float limit = log2(grid.x / 2.0);   // where the base image is as sharp
+  float share = detailFade * (1.0 - smoothstep(limit - 0.6, limit + 0.2, lod));
+  vec4 coarse = share < 1.0 ? textureGrad(base, p, dx, dy) : vec4(0.0);
+  if (share <= 0.0) return coarse;
+  vec2 g = vec2(fract(p.x), clamp(p.y, 0.0, 0.999999)) * grid;
+  vec2 cell = min(floor(g), grid - 1.0);
+  vec2 inTile = ((g - cell) * 2016.0 + 16.0) / 2048.0;
+  return mix(coarse, textureGrad(tiles, vec3(inTile, cell.y * grid.x + cell.x), gx, gy), share);
+}
+
+float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+float cloudAmount(float raw) {
+  return smoothstep(cloudLook.y, cloudLook.y + cloudLook.z, raw);
+}
+
+vec3 skyAt(float mu) {
+  return texture(skyTable, vec2(((mu * 0.5 + 0.5) * 63.0 + 0.5) / 64.0, 0.5)).rgb * airLook.y;
+}
+
+float slope(float v) {   // square-root companded in the prep
+  float s = (v * 255.0 - 128.0) / 127.0;
+  return sign(s) * s * s;
+}
+
+void main() {
+  vec3 rd = normalize(eyeForward + (uv.x * 2.0 - 1.0) * eyeRight + (uv.y * 2.0 - 1.0) * eyeUp);
+  float along = -dot(eye, rd);
+  vec3 nearest = eye + rd * along;          // the ray's closest point to the centre
+  float off2 = dot(nearest, nearest);
+  float groundHalf = 1.0 - off2;
+  bool ground = groundHalf > 0.0 && along > 0.0;
+  float tGround = along - sqrt(max(groundHalf, 0.0));
+  // Rays that miss continue smoothly past the edge, so derivatives stay sane
+  vec3 n = normalize(eye + rd * tGround);
+  vec3 dpx = dFdx(n), dpy = dFdy(n);
+
+  float airHalf = airTop * airTop - off2;
+  vec3 disc = sunLight * sunDisc.y * smoothstep(cos(sunDisc.x), cos(sunDisc.x * 0.8), dot(rd, sun));
+
+  if (airHalf <= 0.0 || along < 0.0) {
+    color = vec4(disc, 1.0);
+    return;
+  }
+
+  float tIn = along - sqrt(airHalf);
+  float tOut = ground ? tGround : along + sqrt(airHalf);
+  vec3 air, through;
+  integrateAir(eye, rd, max(tIn, 0.0), tOut, ground, sun, AIR_STEPS, 0.5 + (noise(gl_FragCoord.xy) - 0.5) * 0.35, air, through);
+  air *= sunLight * airLook.x;
+
+  if (!ground) {
+    color = vec4(air + disc * through, dot(through, vec3(1.0 / 3.0)));
+    return;
+  }
+
+  // ---- Where on the maps ----
+  float cosLat = max(sqrt(1.0 - n.y * n.y), 1e-4);
+  vec3 east = vec3(n.z, 0.0, -n.x) / cosLat;
+  vec3 north = cross(n, east);
+  vec2 perEast = vec2(1.0 / (2.0 * PI * cosLat), -1.0 / PI);
+  vec2 p = mapUv(n);
+  vec2 dx = vec2(dot(dpx, east), dot(dpx, north)) * perEast;
+  vec2 dy = vec2(dot(dpy, east), dot(dpy, north)) * perEast;
+
+  float mu = dot(n, sun);
+  vec3 sunHere = sunlightAt(1.0, mu) * sunLight;
+  vec3 skyHere = skyAt(mu) * sunLight;
+  vec3 view = -rd;
+
+  // ---- Land and sea ----
+  vec4 dayTexel = globeMap(dayMap, dayTiles, vec2(8.0, 4.0), p, dx, dy);
+  vec3 photo = pow(dayTexel.rgb, vec3(2.2));
+  float water = dayTexel.a * baseReady;
+
+  vec3 land = photo * landTint * landLook.x;
+  float grey = dot(land, vec3(0.2126, 0.7152, 0.0722));
+  land = max(mix(vec3(grey), land, landLook.y), 0.0);
+  land = 0.18 * pow(land / 0.18, vec3(landLook.z));
+
+  float depth = 1.0 - textureGrad(seaMap, p, dx, dy).r;
+  vec3 sea = mix(shallowColor, deepColor, 1.0 - exp(-depth * 3.0 * oceanLook.x)) + photo * oceanLook.y;
+  vec3 albedo = min(mix(land, sea, water), vec3(1.0));
+
+  vec4 reliefTexel = globeMap(reliefMap, reliefTiles, vec2(4.0, 2.0), p, dx, dy);
+  vec2 tilt = vec2(slope(reliefTexel.r), slope(reliefTexel.a)) * landLook.w * (1.0 - water);
+  vec3 normal = normalize(n - east * tilt.x - north * tilt.y);
+
+  // ---- Clouds: where the ray meets their layer, and their shadow below ----
+  vec2 drift = vec2(cloudShape.w, 0.0);
+  float cloudR = 1.0 + cloudShape.x;
+  vec3 cloudPoint = (eye + rd * (along - sqrt(cloudR * cloudR - off2))) / cloudR;
+  vec2 cloudUv = mapUv(cloudPoint) + drift;
+  float raw = globeMap(skyMap, skyTiles, vec2(4.0, 2.0), cloudUv, dx, dy).a;
+  float cloud = cloudAmount(raw) * cloudLook.x;
+
+  vec3 sunAcross = sun - mu * n;   // along the ground, towards the sun
+  vec3 shadowFrom = normalize(n + sunAcross * cloudShape.x * 1.6 / max(mu, 0.12));
+  float shadow = cloudAmount(textureGrad(skyMap, mapUv(shadowFrom) + drift, dx * 1.5, dy * 1.5).a);
+  float sunThrough = 1.0 - shadow * cloudShape.y * cloudLook.x;
+
+  // ---- Light on the surface ----
+  float lit = max(dot(normal, sun), 0.0) * smoothstep(-0.12, 0.06, mu);
+  vec3 surface = albedo / PI * (sunHere * lit * sunThrough + skyHere);
+
+  // Sun glint: a GGX reflection, its roughness varied like wind on the water
+  if (water > 0.01 && mu > -0.1) {
+    float wind = textureGrad(skyMap, p + vec2(0.37, 0.0), dx * 6.0, dy * 6.0).a;
+    float alpha = clamp(oceanLook.w * (1.0 + (wind - 0.3) * 1.6 * glintVariation), 0.02, 1.0);
+    vec3 h = normalize(view + sun);
+    float nh = max(dot(n, h), 0.0), nv = max(dot(n, view), 0.02), nl = max(mu, 0.0);
+    float a2 = alpha * alpha;
+    float spread = nh * nh * (a2 - 1.0) + 1.0;
+    float d = a2 / (PI * spread * spread);
+    float k = alpha * 0.5;
+    float g = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
+    float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(h, view), 0.0), 5.0);
+    surface += sunHere * sunThrough * d * g * fresnel * nl * oceanLook.z * water;
+    // The sky mirrored in the water
+    surface += skyHere / PI * (0.02 + 0.98 * pow(1.0 - nv, 5.0)) * 0.5 * water;
+  }
+
+  if (borderLook.a > 0.0) {
+    float line = textureGrad(bordersMap, p, dx, dy).r;
+    surface = mix(surface, borderLook.rgb * (0.15 + lit * 2.0), min(line * 1.6, 1.0) * borderLook.a);
+  }
+
+  // ---- Night ----
+  float night = 1.0 - smoothstep(-0.12, 0.06, mu);
+  vec3 cityGlow = vec3(0.0);
+  // Moonlight: the eye sees little colour in it, so the surface is half greyed
+  surface += mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), 0.6) * nightAmbient;
+  if (night > 0.0) {
+    float city = pow(globeMap(skyMap, skyTiles, vec2(4.0, 2.0), p, dx, dy).r, lightsLook.y);
+    float around = textureGrad(skyMap, p, dx * 9.0 + vec2(0.0015, 0.0), dy * 9.0 + vec2(0.0, 0.003)).r;
+    // Bright cores burn towards white, the outskirts stay amber
+    vec3 tone = mix(lightsColor, vec3(1.0, 0.9, 0.75), 0.6 * smoothstep(0.1, 0.9, city));
+    surface += tone * city * lightsLook.x * night;
+    cityGlow = lightsColor * around * lightsLook.x * lightsLook.z * night * 0.35;
+    surface += cityGlow;
+  }
+
+  // ---- Clouds over it ----
+  if (cloud > 0.002) {
+    float cmu = dot(cloudPoint, sun);
+    vec3 cSun = sunlightAt(cloudR, cmu) * sunLight;
+    // Compare with the cloud a little nearer the sun: lit fronts, shaded backs
+    vec3 across = sun - cmu * cloudPoint;
+    float reach = 0.0016 + 1.5 * length(dpx);
+    vec3 toSun = normalize(cloudPoint + across * reach / max(length(across), 0.25));
+    float ahead = textureGrad(skyMap, mapUv(toSun) + drift, dx, dy).a;
+    float bump = (raw - ahead) * cloudShape.z * length(across);
+    float shade = clamp(1.0 + bump * 2.2, 0.12, 1.7);
+    float wrap = max((cmu + 0.06) / 1.06, 0.0);
+    vec3 bright = cloudColor * cloudLook.w / PI * (cSun * wrap * shade + skyHere * 1.1);
+    bright += cloudColor * nightAmbient * 0.8 + cityGlow * 0.7;
+    float hides = mix(cloud, cloud * lightsLook.w, night);
+    surface = mix(surface, bright, hides);
+  }
+
+  color = vec4(air + surface * through, 0.0);
+}`;
+
+export class Earth {
+  readonly pass: Pass;
+  private steps = 0;
+  private clock = 0;
+
+  constructor(atmosphere: Atmosphere, private textures: GlobeTextures) {
+    this.pass = new Pass(FRAGMENT, {
+      ...atmosphere.uniforms,
+      ...textures.uniforms,
+      eye: { value: new Vector3() }, eyeRight: { value: new Vector3() }, eyeUp: { value: new Vector3() },
+      eyeForward: { value: new Vector3() },
+      sun: { value: new Vector3(1, 0, 0) }, sunLight: { value: new Vector3() }, sunDisc: { value: new Vector2() },
+      landLook: { value: [1, 1, 1, 1] }, landTint: { value: new Color() },
+      deepColor: { value: new Color() }, shallowColor: { value: new Color() },
+      oceanLook: { value: [1, 1, 1, 0.3] }, glintVariation: { value: 0 },
+      cloudLook: { value: [1, 0, 1, 1] }, cloudShape: { value: [0, 0, 0, 0] }, cloudColor: { value: new Color() },
+      lightsLook: { value: [1, 1, 1, 1] }, lightsColor: { value: new Color() }, nightAmbient: { value: new Vector3() },
+      airLook: { value: new Vector2() }, borderLook: { value: [1, 1, 1, 0] },
+    }, {
+      transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: SrcAlphaFactor,
+    });
+    this.pass.mesh.renderOrder = 1;
+  }
+
+  /** Applies the config. */
+  refresh() {
+    const { land, ocean, clouds, night, sun, atmosphere, borders, performance } = CONFIG;
+    const u = this.pass.uniforms;
+    const light = new Color(sun.color);
+    u.sunLight.value.set(light.r, light.g, light.b).multiplyScalar(sun.intensity);
+    u.sunDisc.value.set(sun.discSize, sun.discBrightness / 10);
+    u.landLook.value = [land.brightness, land.saturation, land.contrast, land.relief];
+    u.landTint.value.set(land.tint);
+    u.deepColor.value.set(ocean.deepColor);
+    u.shallowColor.value.set(ocean.shallowColor);
+    u.oceanLook.value = [ocean.depthContrast, ocean.imagery, ocean.glint, ocean.roughness];
+    u.glintVariation.value = ocean.roughnessVariation;
+    u.cloudLook.value = [clouds.opacity, clouds.coverage, Math.max(0.01, clouds.softness), clouds.brightness];
+    u.cloudColor.value.set(clouds.color);
+    u.lightsLook.value = [night.lightsBrightness, night.lightsCore, night.glow, night.cloudBlock];
+    u.lightsColor.value.set(night.lightsColor);
+    const ambient = new Color(night.ambientColor).multiplyScalar(night.ambient);
+    u.nightAmbient.value.set(ambient.r, ambient.g, ambient.b);
+    u.airLook.value.set(atmosphere.brightness, atmosphere.skyLight);
+    const line = new Color(borders.color);
+    u.borderLook.value = [line.r, line.g, line.b, borders.visible ? borders.opacity : 0];
+    if (borders.visible) this.textures.loadBorders();
+    const steps = Math.round(performance.atmosphereSteps);
+    if (steps !== this.steps) {
+      this.steps = steps;
+      this.pass.material.defines = { AIR_STEPS: steps };
+      this.pass.material.needsUpdate = true;
+    }
+  }
+
+  update(camera: PerspectiveCamera, sun: Vector3, dt: number) {
+    const u = this.pass.uniforms;
+    const t = Math.tan((camera.fov * DEG) / 2);
+    u.eye.value.copy(camera.position);
+    u.eyeRight.value.setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(t * camera.aspect);
+    u.eyeUp.value.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(t);
+    u.eyeForward.value.setFromMatrixColumn(camera.matrixWorld, 2).negate();
+    u.sun.value.copy(sun);
+    this.clock = (this.clock + (CONFIG.clouds.driftSpeed * dt) / 360) % 1;
+    const { height, shadow, relief } = CONFIG.clouds;
+    u.cloudShape.value = [height, shadow, relief, -this.clock];
+  }
+}

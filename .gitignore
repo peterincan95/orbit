@@ -1,0 +1,9 @@
+# Source images are too large for GitHub. `npm run textures` builds public/textures from them.
+/Data/
+/Inspo/
+/.cache/
+node_modules/
+dist/
+*.log
+.DS_Store
+__pycache__/
