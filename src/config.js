@@ -3,20 +3,20 @@
 // radii unless a comment says otherwise.
 export const CONFIG = {
   view: {
-    latitude: 30, // degrees, start view
-    longitude: -30, // degrees, start view
+    latitude: 30, // degrees, -85 to 85, start view
+    longitude: -30, // degrees, -180 to 180, start view
     zoom: 0, // 0–1, start view: 0 = whole globe, 1 = globe fills the screen
-    fieldOfView: 28, // degrees, lower is flatter
-    margin: 0.16, // 0–1, empty space around the globe at the lowest zoom
-    maxLatitude: 85, // degrees, how near a pole the view can go
+    fieldOfView: 28, // degrees, 8–60, lower is flatter
+    margin: 0.16, // 0–0.6, empty space around the globe at the lowest zoom
+    maxLatitude: 85, // degrees, 0–89, how near a pole the view can go
   },
 
   controls: {
     spinSpeed: 1, // 0–3, 1 = the surface follows the pointer
-    inertia: 0.9, // seconds, how long a released spin coasts
+    inertia: 0.9, // seconds, 0–4, how long a released spin coasts
     maxSpin: 160, // degrees per second, 30–360, fastest a release can throw it
     zoomSpeed: 1, // 0–3
-    zoomSmoothing: 0.14, // seconds
+    zoomSmoothing: 0.14, // seconds, 0–0.6
     autoRotate: 0, // degrees per second, -10 to 10
   },
 
@@ -25,7 +25,7 @@ export const CONFIG = {
     intensity: 13, // 0–40
     color: "#fff4e6",
     twilightSoftness: 0.03, // 0–0.2, width of the day and night edge
-    discSize: 0.011, // radians, the real sun is 0.0047
+    discSize: 0.011, // radians, 0–0.05, the real sun is 0.0047
     discBrightness: 90, // 0–400
   },
 
@@ -90,7 +90,7 @@ export const CONFIG = {
   stars: {
     brightness: 1.3, // 0–3
     count: 2600, // 0–8000
-    size: 1.5, // px
+    size: 1.5, // px, 0.5–5
   },
 
   lens: {

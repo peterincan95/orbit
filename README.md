@@ -30,6 +30,7 @@ npm run dev
 | `src/config.js` | Every look, camera and performance setting |
 | `src/strings.js` | All text on the page |
 | `src/main.ts` | The page: sun slider, dev editor wiring |
+| `src/editor-fields.ts` | Dev only: slider ranges for the editor, read from the comments in `config.js` |
 | `src/globe/index.ts` | `createGlobe(canvas)`: the render loop and the public API |
 | `src/globe/earth.ts` | The globe's shader: land, sea, clouds, night, air |
 | `src/globe/atmosphere.ts` | Scattering tables, redrawn only when the air's settings change |

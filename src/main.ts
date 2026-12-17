@@ -56,10 +56,11 @@ function start() {
 
   if (import.meta.env.DEV) {
     Object.assign(window, { __globe: globe, __config: CONFIG });
-    // @ts-ignore: a local JS package without types, dev server only
-    import("carto-dev-editor").then(({ editor }) => {
+    // @ts-ignore: carto-dev-editor is a local JS package without types
+    Promise.all([import("carto-dev-editor"), import("./editor-fields")]).then(([{ editor }, { editorFields }]) => {
       editor.register("settings", {
         refresh,
+        fields: editorFields(),
         main: [
           "CONFIG.sun.time", "CONFIG.sun.intensity",
           "CONFIG.land.brightness", "CONFIG.land.relief",
