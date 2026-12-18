@@ -1,7 +1,11 @@
 {
  "source": "NASA GMAO GEOS-FP, tavg1_2d_slv_Nx",
- "variable": "TQV",
+ "about": "total precipitable water vapour",
+ "variables": [
+  "TQV"
+ ],
  "units": "kg m-2",
+ "minValue": 0.0,
  "maxValue": 80.0,
  "width": 576,
  "height": 361,

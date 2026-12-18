@@ -122,7 +122,7 @@ export const CONFIG = {
     rampMax: 40, // °C, -70 to 50
     scale: "linear",
     curve: [[0, 0], [1, 1]], // the custom scale's curve
-    opacity: 0.55, // 0–1
+    opacity: 0.4, // 0–1
     transparentBelow: 0, // 0–1, place on the ramp where it fades out
     opaqueAbove: 0, // 0–1, place on the ramp where it's fully shown (0 and 0: shown everywhere)
     height: 0.0015, // Earth radii, 0–0.02
@@ -195,14 +195,14 @@ export const CONFIG = {
 
   // Film looks: each replaces every lens setting above. "none" uses the lens's.
   film: {
-    nicknames: true, // the menu shows the looks' nicknames rather than their names
     look: "none", // none, kodak, sixteen, polaroid, technicolor, vhs or nasaTv: the menu's choice
     kodak: { // Apollo-era Ektachrome on a Hasselblad: deep blacks, rich blues, fine grain
+      name: "One Small Step", // the name in the menu
       exposure: 0.68, // 0.1–4
       contrast: 1.5, // 0.5–1.6
-      saturation: 1.45, // 0–2
+      saturation: 1.52, // 0–2
       shadowTint: "#000309", // colour of black
-      whiteTint: "#ffe6c2", // colour of white
+      whiteTint: "#fff2e0", // colour of white
       bloom: 0.2, // 0–1
       bloomThreshold: 0.85, // 0–4
       bloomSpread: 0.6, // 0–1
@@ -229,6 +229,7 @@ export const CONFIG = {
       motionBlurMax: 0.05, // 0–0.2
     },
     sixteen: { // 16mm motion picture film: big grain, red halation, gate weave, flicker
+      name: "Friendship 7", // the name in the menu
       exposure: 0.6, // 0.1–4
       contrast: 1.1, // 0.5–1.6
       saturation: 0.85, // 0–2
@@ -260,6 +261,7 @@ export const CONFIG = {
       motionBlurMax: 0.08, // 0–0.2
     },
     polaroid: { // instant film: soft, faded cyan blacks, warm highlights
+      name: "Go for Orbit", // the name in the menu
       exposure: 0.7, // 0.1–4
       contrast: 0.85, // 0.5–1.6
       saturation: 0.8, // 0–2
@@ -291,6 +293,7 @@ export const CONFIG = {
       motionBlurMax: 0.05, // 0–0.2
     },
     technicolor: { // three-strip Technicolor, 1930s–50s: lush reds and cyans, dense blacks
+      name: "The Right Stuff", // the name in the menu
       exposure: 0.62, // 0.1–4
       contrast: 1.4, // 0.5–1.6
       saturation: 1.75, // 0–2
@@ -322,6 +325,7 @@ export const CONFIG = {
       motionBlurMax: 0.06, // 0–0.2
     },
     vhs: { // VHS camcorder: colour bleeding sideways, tape jitter, soft and bright
+      name: "For All Mankind", // the name in the menu
       exposure: 0.66, // 0.1–4
       contrast: 1.05, // 0.5–1.6
       saturation: 1.25, // 0–2
@@ -353,6 +357,7 @@ export const CONFIG = {
       motionBlurMax: 0.08, // 0–0.2
     },
     nasaTv: { // Apollo 11's television: black and white, smeared highlights, scan lines
+      name: "Houston, We Have a Problem", // the name in the menu
       exposure: 0.55, // 0.1–4
       contrast: 1.5, // 0.5–1.6
       saturation: 1, // 0–2

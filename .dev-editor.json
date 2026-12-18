@@ -2,6 +2,9 @@
   "settings": {
     "added": [
       "CONFIG.borders.color",
+      "CONFIG.film.kodak.saturation",
+      "CONFIG.film.kodak.shadowTint",
+      "CONFIG.film.kodak.whiteTint",
       "CONFIG.film.nasaTv.tracking",
       "CONFIG.film.vhs.tracking",
       "CONFIG.lens.saturation",

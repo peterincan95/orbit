@@ -1,5 +1,6 @@
 import { CONFIG } from "./config.js";
 import { createGlobe } from "./globe";
+import { FILMS } from "./globe/lens";
 import { createWeather, WEATHER, type WeatherId } from "./layers/weather";
 import { STRINGS } from "./strings.js";
 
@@ -21,10 +22,10 @@ const viewButtons = [...views.querySelectorAll<HTMLButtonElement>("[data-view]")
 
 function applyStrings() {
   document.title = STRINGS.title;
-  // Film looks by nickname or by name
-  const names = CONFIG.film.nicknames ? "nicknames" : "names";
+  // Each film look's name is one of its settings
+  const films = CONFIG.film as unknown as Record<string, { name?: string }>;
   for (const option of $<HTMLSelectElement>("film").options) {
-    if (option.value !== "none") option.dataset.copy = `film.${names}.${option.value}`;
+    if (option.value !== "none") option.textContent = films[option.value]?.name ?? option.value;
   }
   canvas.setAttribute("aria-label", STRINGS.globeLabel);
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
@@ -185,7 +186,7 @@ function start() {
           "CONFIG.atmosphere.density", "CONFIG.atmosphere.thickness", "CONFIG.atmosphere.rayleighColor",
           "CONFIG.borders.visible", "CONFIG.stars.brightness",
           "CONFIG.weather.show", "CONFIG.playback.speed", "CONFIG.playback.sunFollowsData",
-          "CONFIG.film.look", "CONFIG.film.nicknames", "CONFIG.lens.exposure", "CONFIG.lens.bloom", "CONFIG.lens.chromaticAberration", "CONFIG.lens.vignette", "CONFIG.lens.motionBlur",
+          "CONFIG.film.look", ...FILMS.map((film) => `CONFIG.film.${film}.name`), "CONFIG.lens.exposure", "CONFIG.lens.bloom", "CONFIG.lens.chromaticAberration", "CONFIG.lens.vignette", "CONFIG.lens.motionBlur",
         ],
         camera: {
           label: "Start view",

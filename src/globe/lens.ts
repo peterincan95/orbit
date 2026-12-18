@@ -14,15 +14,18 @@ import { Pass } from "./pass";
 const BLOOM_LEVELS = 6;
 
 export type LensSettings = typeof CONFIG.lens;
+type Film = Partial<LensSettings> & { name?: string };
 export const FILMS = ["kodak", "sixteen", "polaroid", "technicolor", "vhs", "nasaTv"] as const;
 
 /** The lens settings in use: the chosen film's, or CONFIG.lens for none. */
 export function activeLens(): LensSettings {
   const look = CONFIG.film.look as string;
   const film = (FILMS as readonly string[]).includes(look)
-    ? (CONFIG.film as unknown as Record<string, Partial<LensSettings>>)[look] : null;
+    ? (CONFIG.film as unknown as Record<string, Film>)[look] : null;
+  if (!film) return CONFIG.lens;
   // A film missing a setting (an older config) falls back to the lens's
-  return film ? { ...CONFIG.lens, ...film } : CONFIG.lens;
+  const { name: _name, ...settings } = film;
+  return { ...CONFIG.lens, ...settings };
 }
 
 /** Smooth noise, -1 to 1, for gate weave and flicker. */
