@@ -107,7 +107,11 @@ export class TileSet {
     return true;
   }
 
+  /** Where the tiles are: set by load */
+  private path = "tiles/";
+
   async load(path: string) {
+    this.path = path;
     const index = (await (await fetch(`${path}${this.name}/index.json`)).json()) as Index;
     this.first = index.first;
     this.last = index.last;
@@ -194,7 +198,7 @@ export class TileSet {
   }
 
   private async fetchTile(level: number, col: number, row: number) {
-    const response = await fetch(`tiles/${this.name}/${level}/${row}/${col}.webp`);
+    const response = await fetch(`${this.path}${this.name}/${level}/${row}/${col}.webp`);
     if (!response.ok) throw new Error(response.statusText);
     const options: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
     const top = await createImageBitmap(await response.blob(), options);

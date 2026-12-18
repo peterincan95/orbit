@@ -100,7 +100,8 @@ export class GlobeTextures {
     if (this.wantsDetail()) {
       await Promise.all(this.streams.map(async (set) => {
         try {
-          await set.load("tiles/");
+          // The published site loads them from Cloudflare R2 (VITE_TILES_URL, set when building)
+          await set.load(import.meta.env.VITE_TILES_URL ?? "tiles/");
           this.memory += set.memory;
         } catch {
           // No tiles built: the base images serve

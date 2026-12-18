@@ -128,3 +128,16 @@ Downloads 24 hourly files (about 175 MB) into `.cache/gmgsi` from AWS (`noaa-gmg
 GEBCO's slopes and depths are calibrated to the earlier bump map and Bathymetry.png (`scripts/gebco.py`, saved in `.cache/gebco_calibration.json`), so the look stays the same with more detail. The first run copies GEBCO's eight GeoTIFFs into one 7.5 GB file in `.cache`.
 
 The page shows a 40 KB preview, then the 4k bases, then the tiles for the view (skipped on phones).
+
+## Publish
+
+The live site is https://peterincan95.github.io/orbit/ (repo peterincan95/orbit). Work happens on `dev`. Merging into `main` deploys it to GitHub Pages (`.github/workflows/deploy-pages.yml`).
+
+The streaming tiles aren't in git. They load from Cloudflare R2: bucket `orbit-data` at https://orbit-data.peteratwoodmaps.com/2026-12/, set as `VITE_TILES_URL` in the workflow. Its CORS rules allow the Pages site and the dev server.
+
+After rebuilding the tiles:
+
+1. Upload them to a new version folder: `node scripts/upload_tiles.mjs orbit-data <version>`. This needs a one-time `npx wrangler login`. It runs 16 uploads at once and, if stopped, carries on where it left off.
+2. Point `VITE_TILES_URL` at that folder.
+
+Everything else in `public/` (the base textures, weather and storm data) is in git and goes out with the site.

@@ -15,4 +15,5 @@ Orbit: a scenic flight round the Earth, built on what began as a cinematic globe
 - Weather layers (GEOS-FP, 10–16 Dec 2026): humidity is TQV (Claude's pick for Peter's "hourly humidity"; RH would need T and pressure too), temperature is T2M, wind is the speed from U10M/V10M. `public/data/<layer>` is built by `scripts/prep_weather.py`. One at a time on the globe; the menu has None.
 - Clouds are satellite infrared for 9–10 Oct 2024 (Milton), looping a day; the sun is set to that date. Lightning is placed in the coldest storm tops (estimated, Peter's pick); the aurora is fixed at Kp 8 (Peter allowed fudging the time). `src/globe/storms.ts`, built by `scripts/prep_storms.py`. The shader binds all 16 textures now: anything new must share one.
 - `Data/` and `Inspo/` are not in git.
-- Commit only when asked. Nothing is published.
+- Published at https://peterincan95.github.io/orbit/ (repo peterincan95/orbit): work on `dev`, merging to `main` deploys. The tiles load from R2 (`orbit-data`); README's Publish section has the steps.
+- Commit only when asked.
