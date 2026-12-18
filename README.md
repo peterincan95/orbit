@@ -35,6 +35,8 @@ npm run dev
 | `src/globe/earth.ts` | The globe's shader: land, sea, clouds, night, air |
 | `src/globe/atmosphere.ts` | Scattering tables, redrawn only when the air's settings change |
 | `src/globe/lens.ts` | Motion blur, bloom and the final grade; film looks (`CONFIG.film`) replace every lens setting |
+| `src/ui/intro.ts`, `src/ui/menu.ts` | The opening (black, title, menu) and the menu across the top |
+| `src/ui/film.ts` | The film look on the menu and title: tint, softness, fringes, glow, grain, scan lines, weave, flicker |
 | `src/globe/controls.ts` | Globe and horizon views, drag to spin, right-drag to turn the horizon, inertia, zoom limits, keyboard |
 | `src/globe/textures.ts` | Preview, base and detail texture loading |
 | `src/globe/raster.ts` | An animated data raster drawn inside the air |

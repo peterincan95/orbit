@@ -117,7 +117,16 @@ void main() {
   vec3 dpx = dFdx(n), dpy = dFdy(n);
 
   float airHalf = airTop * airTop - off2;
-  vec3 disc = sunLight * sunDisc.y * smoothstep(cos(sunDisc.x), cos(sunDisc.x * 0.8), dot(rd, sun));
+  // The disc, round on screen: a flat lens stretches what's far off its axis outwards by
+  // 1 / cos (the horizon view looks well off axis), so the outward part is measured shrunk
+  float sunAxis = max(dot(sun, eyeForward), 0.2);
+  vec3 fromSun = rd - sun * dot(rd, sun);
+  vec3 outward = sun * sunAxis - eyeForward;
+  outward = dot(outward, outward) > 1e-8 ? normalize(outward - sun * dot(outward, sun)) : vec3(0.0);
+  float outwardPart = dot(fromSun, outward);
+  float sunApart = dot(rd, sun) > 0.0
+    ? length(vec2(outwardPart / sunAxis, length(fromSun - outward * outwardPart))) : 1.0;
+  vec3 disc = sunLight * sunDisc.y * smoothstep(sunDisc.x, sunDisc.x * 0.8, sunApart);
 
   if (airHalf <= 0.0 || along < 0.0) {
     color = vec4(disc, 1.0);

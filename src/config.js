@@ -3,7 +3,7 @@
 // radii unless a comment says otherwise.
 export const CONFIG = {
   view: {
-    mode: "globe", // globe or horizon, the view to start in
+    mode: "horizon", // globe or horizon, the view to start in
     latitude: 30, // degrees, -85 to 85, start view
     longitude: -30, // degrees, -180 to 180, start view
     zoom: 0, // 0–1, start view in the globe view: 0 = whole globe, 1 = globe fills the screen
@@ -16,7 +16,7 @@ export const CONFIG = {
     position: 0.5, // 0–1, height of the horizon on the screen, from the bottom
     curved: 0.9, // 0.3–3, globe's radius on screen in screen widths, zoomed out (more curved)
     flat: 3, // 0.5–4, the same, zoomed in (flatter)
-    zoom: 0.25, // 0–1, start view in the horizon view
+    zoom: 0.1, // 0–1, start view in the horizon view
     heading: 0, // degrees, -180–180, start turn in the horizon view (right-drag turns it)
     transition: 1.4, // seconds, 0.2–4, the glide between views
   },
@@ -28,12 +28,45 @@ export const CONFIG = {
     zoomSpeed: 1, // 0–3
     zoomSmoothing: 0.14, // seconds, 0–0.6
     autoRotate: 0, // degrees per second, -10 to 10
+    locked: true, // the pointer and keys can't move the globe
+  },
+
+  // The opening: black fades away, the title comes and goes, then the menu
+  intro: {
+    fadeFromBlack: 1.5, // seconds, 0–10
+    titleDelay: 2, // seconds, 0–10, from the start of the fade to the title
+    titleFadeIn: 2, // seconds, 0–6
+    titleHold: 3, // seconds, 0–10
+    titleFadeOut: 2, // seconds, 0–6
+    menuDelay: 0.5, // seconds, 0–4, after the title has gone
+  },
+
+  menu: {
+    revealZone: 0.33, // 0.1–0.6, share of the screen from the top where the pointer shows the menu
+    fadeIn: 0.3, // seconds, 0–3
+    fadeOut: 0.6, // seconds, 0–4
+    hideDelay: 0.8, // seconds, 0–4, before it fades once the pointer leaves
+    firstHold: 3, // seconds, 0–10, it stays after the opening before following the pointer
+  },
+  restart: {
+    idle: 2.5, // seconds, 0.5–10, the button fades this long after the pointer stops
+    fadeToBlack: 0.8, // seconds, 0–3, before the opening plays again
+  },
+
+  // The scenic orbit: the camera flies a great circle, looking off to one side
+  orbit: {
+    longitude: -33.05, // degrees, -180 to 180, where it starts
+    latitude: 30.21, // degrees, -85 to 85
+    travel: 51.1, // degrees, 0–360, compass bearing it sets off on
+    look: 0, // degrees, -180 to 180, where it looks, from the way it's going (0 = ahead, 90 = to the right)
+    sunrise: 79, // degrees, 0–120, the sun's angle from overhead at the horizon ahead at the start; more is darker (0 = start where set)
+    speed: 0.36, // degrees of arc per second, 0–3 (0 = still)
   },
 
   sun: {
-    time: "2026-06-21T15:30:00Z", // UTC
+    time: "2026-09-27T04:15:00Z", // UTC
     dayOfYear: 270, // 1–365, the date the sun is set to (172 = 21 June, 355 = 21 December)
-    visible: false, // the sun's disc in the sky (its glow in the air stays)
+    visible: true,  // the sun's disc in the sky (its glow in the air stays)
     intensity: 15.6, // 0–40
     color: "#fff4e6",
     twilightSoftness: 0.03, // 0–0.2, width of the day and night edge
@@ -98,7 +131,7 @@ export const CONFIG = {
 
   // Data
   weather: {
-    show: "humidity", // humidity, temperature, wind or none: the menu's starting choice
+    show: "none", // humidity, temperature, wind or none: the data on the globe
   },
 
   humidity: {
@@ -195,6 +228,8 @@ export const CONFIG = {
 
   // Film looks: each replaces every lens setting above. "none" uses the lens's.
   film: {
+    transition: 0.8, // seconds, 0–3, the blend from one look to the next
+    onText: 0.45, // 0–1, how much of the look reaches the menu and title (1 = as strong as on the globe)
     look: "none", // none, kodak, sixteen, polaroid, technicolor, vhs or nasaTv: the menu's choice
     kodak: { // Apollo-era Ektachrome on a Hasselblad: deep blacks, rich blues, fine grain
       name: "One Small Step", // the name in the menu

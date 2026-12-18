@@ -1,10 +1,17 @@
 :root {
-  --ink: #eef3f8;
-  --ink-dim: #a9b6c4;
-  --line: rgb(255 255 255 / 0.28);
+  /* The text's colour: the film look's white (set by src/ui/film.ts) */
+  --ink: var(--film-ink, #f4f6f8);
+  --ink-dim: color-mix(in srgb, var(--ink) 42%, transparent);
+  /* Headings and items not chosen, until hovered */
+  --ink-soft: color-mix(in srgb, var(--ink) 50%, transparent);
+  /* Headings not open, until hovered */
+  --ink-heading: color-mix(in srgb, var(--ink) 50%, transparent);
   --accent: #ffc46b;
-  --panel: rgb(8 12 18 / 0.55);
-  --font: "Segoe UI", system-ui, sans-serif;
+  /* Geometric sans, as in the mockups: Century Gothic where it's installed */
+  --font: "Century Gothic", Futura, "Avenir Next", "Questrial", "Segoe UI", system-ui, sans-serif;
+  --heading-size: clamp(16px, 2vw, 38px);
+  --item-size: clamp(14px, 1.5vw, 28px);
+  --edge: clamp(20px, 6vw, 140px);
 }
 
 * {
@@ -18,7 +25,7 @@ body {
   overflow: hidden;
   background: #000;
   color: var(--ink);
-  font: 400 14px/1.4 var(--font);
+  font: 400 16px/1.4 var(--font);
 }
 
 #globe {
@@ -27,249 +34,369 @@ body {
   inset: 0;
   width: 100%;
   height: 100%;
-  cursor: grab;
-  touch-action: none;
   outline: none;
+  touch-action: none;
 }
 
-#globe.dragging {
-  cursor: grabbing;
-}
+/* ---- Intro: black, then the title ---- */
 
-
-
-#globe:focus-visible {
-  box-shadow: inset 0 0 0 2px var(--accent);
-}
-
-.sun {
+.veil {
   position: fixed;
-  left: 50%;
-  bottom: max(20px, env(safe-area-inset-bottom));
-  transform: translateX(-50%);
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  width: min(460px, calc(100vw - 32px));
-  margin: 0;
-  padding: 10px 18px;
-  border-radius: 999px;
-  background: var(--panel);
+  inset: 0;
+  background: #000;
+  pointer-events: none;
+  transition-property: opacity;
+  /* Lifts at once, then settles: the picture shows within a moment of loading */
+  transition-timing-function: cubic-bezier(0.3, 0.6, 0.4, 1);
 }
 
-.sun label,
-.sun output {
-  flex: none;
+.title {
+  position: fixed;
+  left: 0;
+  right: 0;
+  /* On the horizon, the letters' feet dipping into the glow (--horizon from CONFIG.horizon.position) */
+  top: calc((1 - var(--horizon, 0.5)) * 100%);
+  margin: 0;
+  /* Letter spacing adds space after the last letter too: pad the start to match */
+  padding-left: 0.96em;
+  font-size: clamp(52px, 8vw, 160px);
+  font-weight: 400;
+  letter-spacing: 0.96em;
+  line-height: 1;
+  text-align: center;
+  text-transform: uppercase;
+  text-shadow:
+    var(--film-fringe, 0 0 0 transparent),
+    var(--film-shadow, 0 0 0 transparent),
+    0 0.04em 0.12em rgb(0 0 0 / 0.55),
+    0 0.02em 0.5em rgb(0 0 0 / 0.35);
+  transform: translateY(-62%);
+  opacity: 0;
+  pointer-events: none;
+  transition-property: opacity;
+  transition-timing-function: ease-in-out;
+}
+
+/* ---- Menu across the top, over a fade to black ---- */
+
+.menu {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: start;
+  padding: clamp(20px, 3.4vw, 64px) var(--edge) 0;
+  opacity: 0;
+  pointer-events: none;
+  transition-property: opacity;
+  transition-timing-function: ease-in-out;
+}
+
+.menu-scrim {
+  position: absolute;
+  inset: 0 0 auto;
+  height: max(36vh, 240px);
+  /* Black, or the film look's black */
+  background: linear-gradient(
+    color-mix(in srgb, var(--film-black, #000) 85%, transparent),
+    color-mix(in srgb, var(--film-black, #000) 55%, transparent) 45%,
+    transparent
+  );
+  pointer-events: none;
+  z-index: -1;
+}
+
+/* Restart: bottom right, there while the pointer moves */
+.restart {
+  position: fixed;
+  right: var(--edge);
+  bottom: clamp(16px, 3vw, 40px);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-right: -10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--ink) 80%, transparent);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.6s,
+    color 0.3s;
+}
+
+.corner.shown {
+  opacity: 1;
+  pointer-events: auto;
+  transition-duration: 0.3s;
+}
+
+.restart:hover {
+  color: var(--ink);
+}
+
+.restart:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+}
+
+.restart svg {
+  width: clamp(20px, 1.6vw, 28px);
+  height: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* View toggle: bottom left, an icon of the view a click goes to; there while the pointer
+   moves, like Restart */
+.view-toggle {
+  position: fixed;
+  left: var(--edge);
+  bottom: clamp(16px, 3vw, 40px);
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-left: -10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: color-mix(in srgb, var(--ink) 80%, transparent);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    opacity 0.6s,
+    color 0.3s;
+}
+
+.view-toggle:hover {
+  color: var(--ink);
+}
+
+.view-toggle:focus-visible {
+  opacity: 1;
+  pointer-events: auto;
+  outline: 1px solid currentColor;
+  outline-offset: 2px;
+}
+
+/* The two icons share the spot and cross-fade */
+.view-toggle svg {
+  grid-area: 1 / 1;
+  width: clamp(20px, 1.6vw, 28px);
+  height: auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transition:
+    opacity 0.35s,
+    transform 0.35s;
+}
+
+.view-toggle[data-shows="globe"] .icon-horizon,
+.view-toggle[data-shows="horizon"] .icon-globe {
+  opacity: 0;
+  transform: scale(0.8);
+}
+
+/* ---- The film look on the page (variables from src/ui/film.ts) ---- */
+
+.film-ui {
+  isolation: isolate;
+  color: var(--ink);
+  filter: grayscale(var(--film-mono, 0)) blur(var(--film-blur, 0px)) brightness(var(--film-flicker, 1));
+  translate: var(--film-x, 0) var(--film-y, 0);
+}
+
+/* Grain and scan lines on the letters only: a copy of each label's text (data-film-text,
+   set by src/ui/film.ts) filled with noise and lines and laid over it */
+[data-film-text] {
+  position: relative;
+}
+
+/* Each label's own fringe (where it sits on screen), then the look's shared shadows */
+.film-ui [data-film-text] {
+  text-shadow:
+    var(--film-fringe, 0 0 0 transparent),
+    var(--film-shadow, 0 0 0 transparent);
+}
+
+[data-film-text]::after {
+  content: attr(data-film-text);
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  background:
+    repeating-linear-gradient(
+      rgb(0 0 0 / var(--film-scan, 0)) 0 calc(var(--film-scan-period, 2px) * 0.5),
+      transparent 0 var(--film-scan-period, 2px)
+    ),
+    var(--film-noise, none) var(--film-noise-at, 0 0) / var(--film-noise-size, 128px) repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+  text-shadow: none;
+  opacity: var(--film-grain, 0);
+  pointer-events: none;
   white-space: nowrap;
 }
 
-.sun output {
-  min-width: 72px;
-  text-align: right;
-  color: var(--ink-dim);
-  font-variant-numeric: tabular-nums;
+.menu.shown {
+  opacity: 1;
+  pointer-events: auto;
 }
 
-.sun input {
-  flex: 1;
-  min-width: 0;
-  height: 24px;
-  margin: 0;
-  background: none;
-  appearance: none;
-  cursor: pointer;
+/* Lists hang below their heading without taking space, so opening one moves nothing */
+.menu-group {
+  position: relative;
 }
 
-.sun input::-webkit-slider-runnable-track {
-  height: 2px;
-  border-radius: 1px;
-  background: var(--line);
+.menu-group[data-group="settings"] {
+  justify-self: end;
 }
 
-.sun input::-moz-range-track {
-  height: 2px;
-  border-radius: 1px;
-  background: var(--line);
-}
-
-.sun input::-webkit-slider-thumb {
-  appearance: none;
-  width: 18px;
-  height: 18px;
-  margin-top: -8px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 14px rgb(255 196 107 / 0.6);
-}
-
-.sun input::-moz-range-thumb {
-  width: 18px;
-  height: 18px;
+.menu-heading {
+  padding: 4px 0;
   border: 0;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 14px rgb(255 196 107 / 0.6);
+  background: none;
+  color: var(--ink-heading);
+  font: inherit;
+  font-size: var(--heading-size);
+  letter-spacing: 0.32em;
+  /* Letter spacing trails the last letter: pull it back so edges line up */
+  margin-right: -0.32em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transition: color 0.3s;
 }
 
-.sun input:focus-visible {
+/* Full when hovered or open */
+.menu-heading:hover,
+.menu-heading[aria-expanded="true"] {
+  color: var(--ink);
+}
+
+.menu-heading:focus-visible,
+.menu-list button:focus-visible,
+.check input:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 4px;
-  border-radius: 12px;
 }
 
-.top-bar {
-  position: fixed;
-  top: max(16px, env(safe-area-inset-top));
-  left: 16px;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  gap: 8px;
+.menu-list {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  margin: 0.2em 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: var(--item-size);
+  line-height: 1.65;
+  white-space: nowrap;
 }
 
-.playback {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 6px;
-  border-radius: 999px;
-  background: var(--panel);
-}
-
-.film-bar {
-  padding: 6px;
-  border-radius: 999px;
-  background: var(--panel);
-}
-
-.playback[hidden],
-.playing[hidden] {
+.menu-list[hidden] {
   display: none;
 }
 
-.playing {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+.menu-group:not([data-group="layers"]) .menu-list {
+  left: auto;
+  /* The heading's trailing letter space is pulled back by 0.32em: match it */
+  right: calc(var(--heading-size) * 0.32);
+  text-align: right;
 }
 
-.visually-hidden {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
+/* Items slide down into place one after another, and lift away together */
+.menu-list li {
+  opacity: 0;
+  transform: translateY(-0.45em);
+  transition:
+    opacity 0.16s ease-in,
+    transform 0.16s ease-in;
 }
 
-/* The variable menu: a pill like the play button, with its own arrow */
-.weather-menu {
-  height: 32px;
-  padding: 0 30px 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background:
-    linear-gradient(45deg, transparent 50%, currentColor 50%) right 15px center / 5px 5px no-repeat,
-    linear-gradient(-45deg, transparent 50%, currentColor 50%) right 10px center / 5px 5px no-repeat,
-    rgb(255 255 255 / 0.12);
-  color: var(--ink);
-  font: inherit;
-  appearance: none;
-  cursor: pointer;
+.menu-group.open .menu-list li {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.26s ease-out calc(var(--i, 0) * 35ms),
+    transform 0.32s cubic-bezier(0.2, 0.7, 0.2, 1) calc(var(--i, 0) * 35ms);
 }
 
-.weather-menu:hover {
-  background-color: rgb(255 255 255 / 0.2);
-}
-
-.weather-menu:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-.weather-menu option {
-  background: #10151c;
-  color: var(--ink);
-}
-
-.playback output {
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-.playback .source {
-  color: var(--ink-dim);
-  font-size: 12px;
-  white-space: nowrap;
-  padding-right: 10px;
-}
-
-.play {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
+.menu-list button {
+  /* The chosen one's underline: a line that grows in under the text. A text underline
+     would carry the look's text shadows even when transparent */
   padding: 0;
   border: 0;
-  border-radius: 50%;
-  background: rgb(255 255 255 / 0.12);
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.play:hover {
-  background: rgb(255 255 255 / 0.2);
-}
-
-.play:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-
-/* A triangle to play, two bars to pause */
-.play-icon {
-  width: 10px;
-  height: 12px;
-  background: currentColor;
-  clip-path: polygon(0 0, 100% 50%, 0 100%);
-}
-
-.play[aria-pressed="true"] .play-icon {
-  clip-path: polygon(0 0, 35% 0, 35% 100%, 0 100%, 0 0, 65% 0, 100% 0, 100% 100%, 65% 100%, 65% 0);
-}
-
-/* Globe or horizon: two buttons in one pill, the chosen one filled */
-.views {
-  display: flex;
-  gap: 2px;
-  padding: 4px;
-  border-radius: 999px;
-  background: var(--panel);
-}
-
-.views button {
-  height: 32px;
-  padding: 0 14px;
-  border: 0;
-  border-radius: 999px;
-  background: transparent;
-  color: var(--ink-dim);
+  /* Just under the letters: the box is a whole line tall, so measured from the top */
+  background: linear-gradient(currentColor, currentColor) no-repeat left 0 top 1.32em / 100% 0;
+  color: var(--ink-soft);
   font: inherit;
   cursor: pointer;
+  transition:
+    color 0.3s,
+    background-size 0.3s;
 }
 
-.views button:hover {
+.menu-list button:hover,
+.menu-list button[aria-pressed="true"] {
   color: var(--ink);
 }
 
-.views button[aria-checked="true"] {
-  background: rgb(255 255 255 / 0.16);
+.menu-list button[aria-pressed="true"] {
+  background-size: 100% 1px;
+}
+
+/* Square checkboxes: an outline, filled when on */
+.check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35em;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: color 0.3s;
+}
+
+.check:hover,
+.check:has(input:checked) {
   color: var(--ink);
 }
 
-.views button:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
+.check input {
+  appearance: none;
+  flex: none;
+  width: 0.72em;
+  height: 0.72em;
+  margin: 0;
+  border: 1.5px solid currentColor;
+  color: inherit;
+  background: transparent;
+  cursor: pointer;
+}
+
+.check input {
+  transition:
+    background-color 0.2s,
+    box-shadow 0.2s;
+}
+
+.check input:checked {
+  background: color-mix(in srgb, var(--ink) 85%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--film-black, #000);
 }
 
 .notice {
@@ -287,13 +414,21 @@ body {
   display: none;
 }
 
-@media (max-width: 480px) {
-  .playback .source {
-    display: none;
+@media (max-width: 560px) {
+  .menu {
+    grid-template-columns: 1fr auto 1fr;
   }
+  .menu-group[data-group="look"] .menu-list {
+    right: auto;
+    left: 50%;
+    transform: translateX(-50%);
+    text-align: center;
+  }
+}
 
-  .sun {
-    gap: 10px;
-    padding: 8px 14px;
+/* Fades stay; nothing slides */
+@media (prefers-reduced-motion: reduce) {
+  .menu-list li {
+    transform: none !important;
   }
 }

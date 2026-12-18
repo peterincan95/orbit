@@ -1,107 +1,59 @@
+// Orbit: a scenic flight round the Earth. The globe flies itself (CONFIG.orbit);
+// the page adds the opening and the menu.
 import { CONFIG } from "./config.js";
 import { createGlobe } from "./globe";
 import { FILMS } from "./globe/lens";
 import { createWeather, WEATHER, type WeatherId } from "./layers/weather";
 import { STRINGS } from "./strings.js";
+import { createFilmUi, markFilmText } from "./ui/film";
+import { playIntro } from "./ui/intro";
+import { createMenu } from "./ui/menu";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
 const canvas = $<HTMLCanvasElement>("globe");
-const slider = $<HTMLInputElement>("sun");
-const readout = $<HTMLOutputElement>("sun-time");
 const notice = $("notice");
-const menu = $<HTMLSelectElement>("weather");
-const filmMenu = $<HTMLSelectElement>("film");
-const playingRow = $("playing");
-const play = $<HTMLButtonElement>("play");
-const dataTime = $<HTMLOutputElement>("data-time");
-
-$("sun-control").addEventListener("submit", (event) => event.preventDefault());
-
-const views = $("views");
-const viewButtons = [...views.querySelectorAll<HTMLButtonElement>("[data-view]")];
+const nav = $("menu");
 
 function applyStrings() {
   document.title = STRINGS.title;
-  // Each film look's name is one of its settings
-  const films = CONFIG.film as unknown as Record<string, { name?: string }>;
-  for (const option of $<HTMLSelectElement>("film").options) {
-    if (option.value !== "none") option.textContent = films[option.value]?.name ?? option.value;
-  }
+  // Where the horizon sits, for the title
+  document.documentElement.style.setProperty("--horizon", String(CONFIG.horizon.position));
   canvas.setAttribute("aria-label", STRINGS.globeLabel);
+  nav.setAttribute("aria-label", STRINGS.menu.label);
+  $("restart").setAttribute("aria-label", STRINGS.restart);
+  $("restart").title = STRINGS.restart;
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
     const value = element.dataset.copy!.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], STRINGS);
     element.textContent = String(value);
   }
-  views.setAttribute("aria-label", STRINGS.view.label);
 }
 
 function start() {
   const globe = createGlobe(canvas);
+  const menu = createMenu(nav);
 
-  const showTime = () => {
-    readout.textContent = STRINGS.sun.time.replace("{time}", globe.time.toISOString().slice(11, 16));
-    slider.setAttribute("aria-valuetext", readout.textContent);
-  };
-  const showSlider = () => {
-    slider.value = String(globe.time.getUTCHours() + globe.time.getUTCMinutes() / 60);
-    showTime();
-  };
-  slider.addEventListener("input", () => {
-    globe.setHour(slider.valueAsNumber);
-    showTime();
+  // ---- Look: the film looks, each replacing every lens setting ----
+  const films = CONFIG.film as unknown as Record<string, { name?: string }>;
+  const showLooks = () => menu.setLooks(
+    [{ id: "none", name: STRINGS.film.none }, ...FILMS.map((id) => ({ id, name: films[id]?.name ?? id }))],
+    CONFIG.film.look,
+    (id) => {
+      CONFIG.film.look = id;
+      globe.refresh();
+    },
+  );
+  showLooks();
+  markFilmText();
+  // The menu and title take on the look as it's drawn, blends and flicker included
+  const filmUi = createFilmUi();
+  globe.animate(() => {
+    filmUi(globe.film());
+    return false;
   });
 
-  // ---- Film look: replaces every lens setting ----
-  filmMenu.addEventListener("change", () => {
-    CONFIG.film.look = filmMenu.value;
-    globe.refresh();
-  });
-  filmMenu.value = CONFIG.film.look;
-
-  // ---- Globe or horizon view ----
-  const showView = () => {
-    for (const button of viewButtons) button.setAttribute("aria-checked", String(button.dataset.view === globe.controls.mode));
-  };
-  for (const button of viewButtons) {
-    button.addEventListener("click", () => {
-      globe.controls.setMode(button.dataset.view === "horizon" ? "horizon" : "globe");
-      showView();
-    });
-  }
-  showView();
-
-  // ---- Weather, one variable at a time, played as a loop ----
+  // ---- Weather data: not in the menu yet, but shown by CONFIG.weather.show ----
   const weather = createWeather(globe);
   let hour = 0;   // frames from the first, fractional
-  let shownHour = -1;
-  const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
-  const showPlayback = () => {
-    const meta = weather.meta;
-    playingRow.hidden = !meta;
-    play.setAttribute("aria-pressed", String(CONFIG.playback.playing));
-    play.setAttribute("aria-label", CONFIG.playback.playing ? STRINGS.playback.pause : STRINGS.playback.play);
-    if (!meta) return;
-    const whole = Math.floor(hour) % meta.frames;
-    if (whole === shownHour) return;
-    shownHour = whole;
-    const time = new Date(meta.times[whole]);
-    dataTime.value = STRINGS.playback.time
-      .replace("{date}", dateFormat.format(time))
-      .replace("{time}", time.toISOString().slice(11, 16));
-  };
-  const choose = (value: string) => {
-    const id = (WEATHER as readonly string[]).includes(value) ? (value as WeatherId) : null;
-    menu.value = id ?? "none";
-    shownHour = -1;
-    weather.show(id).then(showPlayback).catch((error) => console.error(error));
-    showPlayback();
-  };
-  menu.addEventListener("change", () => choose(menu.value));
-  play.addEventListener("click", () => {
-    CONFIG.playback.playing = !CONFIG.playback.playing;
-    showPlayback();
-    globe.wake();
-  });
   globe.animate((_, dt) => {
     const meta = weather.meta;
     if (!meta) return false;
@@ -109,15 +61,14 @@ function start() {
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (playing && !calm) hour = (hour + dt * speed) % meta.frames;
     globe.raster.setTime(hour);
-    if (sunFollowsData) {
-      const first = Date.parse(meta.times[0]);
-      globe.setTime(new Date(first + hour * 3600000));
-      showSlider();
-    }
-    showPlayback();
+    if (sunFollowsData) globe.setTime(new Date(Date.parse(meta.times[0]) + hour * 3600000));
     return playing && !calm;
   });
-  choose(CONFIG.weather.show);
+  const showWeather = (value: string) => {
+    const id = (WEATHER as readonly string[]).includes(value) ? (value as WeatherId) : null;
+    weather.show(id).catch((error) => console.error(error));
+  };
+  showWeather(CONFIG.weather.show);
 
   /** The same UTC time of day on another day of the year. */
   const onDay = (time: Date, day: number) => {
@@ -127,11 +78,26 @@ function start() {
   };
   const dayOf = (time: Date) => Math.floor((time.getTime() - Date.UTC(time.getUTCFullYear(), 0, 1)) / 86400000) + 1;
 
-  // The slider moves the sun until the config's own time changes
   let configTime = CONFIG.sun.time;
   let configDay = CONFIG.sun.dayOfYear;
-  let configMode = CONFIG.view.mode;
   let configWeather = CONFIG.weather.show;
+  // ---- View: the horizon flies the orbit; the globe view hands the globe to the user ----
+  let view: "horizon" | "globe" = CONFIG.view.mode === "globe" ? "globe" : "horizon";
+  const viewToggle = $("view-toggle");
+  const setView = (next: "horizon" | "globe") => {
+    view = next;
+    // The button offers the other view
+    const other = next === "globe" ? "horizon" : "globe";
+    viewToggle.dataset.shows = other;
+    viewToggle.setAttribute("aria-label", STRINGS.view[other]);
+    viewToggle.title = STRINGS.view[other];
+    globe.controls.setFree(next === "globe");
+    globe.controls.setMode(next);
+  };
+  viewToggle.addEventListener("click", () => setView(view === "globe" ? "horizon" : "globe"));
+  setView(view);
+
+  let configOrbit = JSON.stringify([CONFIG.orbit.longitude, CONFIG.orbit.latitude, CONFIG.orbit.travel]);
   const refresh = () => {
     applyStrings();
     if (CONFIG.sun.time !== configTime) {
@@ -139,35 +105,91 @@ function start() {
       configTime = CONFIG.sun.time;
       globe.setTime(new Date(configTime));
       CONFIG.sun.dayOfYear = configDay = dayOf(globe.time);
-      showSlider();
     } else if (CONFIG.sun.dayOfYear !== configDay) {
       configDay = CONFIG.sun.dayOfYear;
       globe.setTime(onDay(globe.time, configDay));
-      showSlider();
-    } else showTime();
+    }
     if (CONFIG.weather.show !== configWeather) {
       configWeather = CONFIG.weather.show;
-      choose(configWeather);
+      showWeather(configWeather);
     }
-    if (CONFIG.view.mode !== configMode) {
-      configMode = CONFIG.view.mode;
-      globe.controls.setMode(configMode === "horizon" ? "horizon" : "globe");
-      showView();
+    // A new orbit start flies from there
+    const orbit = JSON.stringify([CONFIG.orbit.longitude, CONFIG.orbit.latitude, CONFIG.orbit.travel, CONFIG.orbit.sunrise]);
+    if (orbit !== configOrbit) {
+      configOrbit = orbit;
+      globe.controls.restartOrbit();
     }
-    filmMenu.value = CONFIG.film.look;
-    shownHour = -1;
-    showPlayback();
+    globe.controls.setMode(view);
+    showLooks();
+    markFilmText();
     weather.refresh();
     globe.refresh();
   };
 
-  globe.setTime(onDay(globe.time, CONFIG.sun.dayOfYear));
-  showSlider();
-  globe.load().catch((error) => {
-    console.error(error);
-    notice.textContent = STRINGS.loadError;
-    notice.hidden = false;
+  globe.setTime(onDay(new Date(CONFIG.sun.time), CONFIG.sun.dayOfYear));
+  // A reload carries on from where the orbit was, without the title (kept for this tab only,
+  // so a new visit starts from the beginning)
+  const RESUME = "orbit.resume";
+  let resume: { longitude: number; latitude: number; travel: number } | null = null;
+  try {
+    resume = JSON.parse(sessionStorage.getItem(RESUME) ?? "null");
+  } catch {
+    resume = null;
+  }
+  let restarting = false;
+  const remember = () => {
+    if (restarting) return;
+    const now = globe.controls.orbitNow();
+    if (now) sessionStorage.setItem(RESUME, JSON.stringify(now));
+  };
+
+  // ---- Restart: fades to black and loads again from the beginning, opening and all ----
+  // Restart and the view toggle sit in the bottom corners, there while the pointer moves
+  const restart = $("restart");
+  const corners = [...document.querySelectorAll<HTMLElement>(".corner")];
+  const startRestart = () => {
+    let idle = 0;
+    const show = () => {
+      if (restarting) return;
+      for (const corner of corners) corner.classList.add("shown");
+      clearTimeout(idle);
+      idle = window.setTimeout(() => {
+        for (const corner of corners) if (!corner.matches(":hover")) corner.classList.remove("shown");
+      }, CONFIG.restart.idle * 1000);
+    };
+    addEventListener("pointermove", show);
+    addEventListener("pointerdown", show);   // touch screens: a tap
+    for (const corner of corners) corner.addEventListener("pointerleave", show);
+    show();
+  };
+  restart.addEventListener("click", () => {
+    restarting = true;
+    sessionStorage.removeItem(RESUME);
+    restart.classList.remove("shown");
+    const veil = $("veil");
+    veil.style.transitionDuration = `${CONFIG.restart.fadeToBlack}s`;
+    veil.style.opacity = "1";
+    setTimeout(() => location.reload(), CONFIG.restart.fadeToBlack * 1000 + 100);
   });
+
+  globe.load()
+    .then(() => {
+      // From the start (or where it was), whatever time loading took, for this window's shape
+      globe.controls.restartOrbit(resume ?? undefined);
+      setInterval(remember, 1000);
+      addEventListener("pagehide", remember);
+      return playIntro($("veil"), $("title"), !!resume);
+    })
+    .then(() => {
+      menu.start();
+      startRestart();
+    })
+    .catch((error) => {
+      console.error(error);
+      notice.textContent = STRINGS.loadError;
+      notice.hidden = false;
+      $("veil").style.opacity = "0";
+    });
 
   if (import.meta.env.DEV) {
     Object.assign(window, { __globe: globe, __config: CONFIG, __weather: weather });
@@ -177,7 +199,9 @@ function start() {
         refresh,
         fields: editorFields(),
         main: [
-          "CONFIG.view.mode", "CONFIG.horizon.position", "CONFIG.horizon.curved", "CONFIG.horizon.flat",
+          "CONFIG.orbit.longitude", "CONFIG.orbit.latitude", "CONFIG.orbit.travel", "CONFIG.orbit.look", "CONFIG.orbit.sunrise", "CONFIG.orbit.speed",
+          "CONFIG.intro.fadeFromBlack", "CONFIG.intro.titleDelay", "CONFIG.intro.titleHold", "CONFIG.menu.revealZone",
+          "CONFIG.horizon.position", "CONFIG.horizon.zoom", "CONFIG.horizon.curved",
           "CONFIG.sun.time", "CONFIG.sun.dayOfYear", "CONFIG.sun.visible", "CONFIG.sun.intensity",
           "CONFIG.land.brightness", "CONFIG.land.relief",
           "CONFIG.ocean.deepColor", "CONFIG.ocean.shallowColor", "CONFIG.ocean.glint", "CONFIG.ocean.roughness",
@@ -185,22 +209,22 @@ function start() {
           "CONFIG.night.lightsColor", "CONFIG.night.lightsBrightness", "CONFIG.night.ambient", "CONFIG.night.switchVariation",
           "CONFIG.atmosphere.density", "CONFIG.atmosphere.thickness", "CONFIG.atmosphere.rayleighColor",
           "CONFIG.borders.visible", "CONFIG.stars.brightness",
-          "CONFIG.weather.show", "CONFIG.playback.speed", "CONFIG.playback.sunFollowsData",
-          "CONFIG.film.look", ...FILMS.map((film) => `CONFIG.film.${film}.name`), "CONFIG.lens.exposure", "CONFIG.lens.bloom", "CONFIG.lens.chromaticAberration", "CONFIG.lens.vignette", "CONFIG.lens.motionBlur",
+          "CONFIG.film.look", "CONFIG.film.onText", ...FILMS.map((film) => `CONFIG.film.${film}.name`),
+          "CONFIG.lens.exposure", "CONFIG.lens.bloom", "CONFIG.lens.chromaticAberration", "CONFIG.lens.vignette", "CONFIG.lens.motionBlur",
         ],
         camera: {
-          label: "Start view",
-          get: () => ({
-            "CONFIG.view.longitude": Number(globe.controls.lon.toFixed(2)),
-            "CONFIG.view.latitude": Number(globe.controls.lat.toFixed(2)),
-            "CONFIG.view.zoom": Number(globe.controls.zoom.toFixed(3)),
-            "CONFIG.view.mode": globe.controls.mode,
-            "CONFIG.horizon.zoom": Number(globe.controls.horizonZoom.toFixed(3)),
-            "CONFIG.horizon.heading": Number(globe.controls.heading.toFixed(1)),
-          }),
+          label: "Orbit start",
+          get: () => {
+            const now = globe.controls.orbitNow();
+            return now ? {
+              "CONFIG.orbit.longitude": Number(now.longitude.toFixed(2)),
+              "CONFIG.orbit.latitude": Number(now.latitude.toFixed(2)),
+              "CONFIG.orbit.travel": Number(((now.travel + 360) % 360).toFixed(1)),
+            } : {};
+          },
         },
       });
-      // One Symbology layer per variable, all with the same properties
+      // One Symbology layer per weather variable, all with the same properties
       const units: Record<WeatherId, string> = { humidity: "kg/m²", temperature: "°C", wind: "m/s" };
       const limits: Record<WeatherId, [number, number]> = { humidity: [0, 80], temperature: [-70, 50], wind: [0, 40] };
       editor.register("symbology", {
@@ -250,4 +274,5 @@ try {
   console.error(error);
   notice.textContent = STRINGS.noWebGL;
   notice.hidden = false;
+  $("veil").style.opacity = "0";
 }

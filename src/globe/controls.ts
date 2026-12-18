@@ -13,7 +13,12 @@
 // the camera looking at the globe's centre and shifts the picture down (a
 // lens shift, as a tilt-shift camera does), so the edge of the globe sits at
 // a set height on the screen. Switching views glides between the two.
-import { PerspectiveCamera } from "three";
+//
+// Locked (CONFIG.controls.locked), the camera ignores the pointer and keys, unless the
+// page has handed the globe to the user (setFree), which also stops the orbit.
+// With CONFIG.orbit.speed above 0 it flies its own orbit: along a great
+// circle from the orbit's start, looking off to one side of the way it's going.
+import { PerspectiveCamera, Vector3 } from "three";
 import { CONFIG } from "../config.js";
 import { DEG, toWorld } from "./geo";
 
@@ -22,6 +27,21 @@ export type ViewMode = "globe" | "horizon";
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
 /** Tan of the globe's angular radius from a distance: its size on screen. */
 const sizeAt = (distance: number) => 1 / Math.sqrt(Math.max(distance * distance - 1, 1e-9));
+const UP = new Vector3(0, 1, 0);
+
+/** Compass bearing (degrees, clockwise from north) of a direction along the ground at p. */
+function bearingOf(p: Vector3, direction: Vector3) {
+  const east = new Vector3().crossVectors(UP, p).normalize();
+  const north = new Vector3().crossVectors(p, east).normalize();
+  return Math.atan2(direction.dot(east), direction.dot(north)) / DEG;
+}
+
+/** The direction along the ground at p with a compass bearing. */
+function towards(p: Vector3, bearing: number) {
+  const east = new Vector3().crossVectors(UP, p).normalize();
+  const north = new Vector3().crossVectors(p, east).normalize();
+  return north.multiplyScalar(Math.cos(bearing * DEG)).addScaledVector(east, Math.sin(bearing * DEG));
+}
 
 export class GlobeControls {
   readonly camera = new PerspectiveCamera(CONFIG.view.fieldOfView, 1, 0.01, 100);
@@ -53,6 +73,9 @@ export class GlobeControls {
   private pinch = 0;
   private height = 1;
   private abort = new AbortController();
+  /** Where the orbit is (unit vector) and which way it's going (along the ground) */
+  private orbitAt: Vector3 | null = null;
+  private orbitWay = new Vector3();
 
   constructor(private element: HTMLElement, private wake: () => void) {
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, options = {}) =>
@@ -111,9 +134,90 @@ export class GlobeControls {
     this.wake();
   }
 
+  /** The sun's direction, kept current by the globe: the orbit's start is set by it. */
+  sun: Vector3 | null = null;
+
+  /** Puts the camera back at the orbit's start. With CONFIG.orbit.sunrise, the start slides
+   * along the track until the horizon ahead has the sun at that angle from overhead. The
+   * horizon's distance depends on the window's shape, so this keeps the dawn the same in any. */
+  restartOrbit(from?: { longitude: number; latitude: number; travel: number }) {
+    const o = from ?? CONFIG.orbit;
+    const at = (this.orbitAt = toWorld(o.longitude, o.latitude).normalize());
+    const way = this.orbitWay.copy(towards(at, o.travel));
+    if (!from && this.sun && CONFIG.orbit.sunrise > 0) {
+      // The horizon's angle round the globe from below the camera
+      const dip = Math.acos(1 / this.horizonView(this.horizonZoom).distance) / DEG;
+      const want = Math.cos((CONFIG.orbit.sunrise + dip) * DEG), axis = new Vector3().crossVectors(at, way).normalize();
+      // The nearest place along the track, either way, where it crosses that angle; none
+      // within 45° (the window is too unlike the one it was tuned in) leaves it where set
+      const p = new Vector3();
+      const miss = (step: number) => p.copy(at).applyAxisAngle(axis, step * DEG).dot(this.sun!) - want;
+      let best = 0;
+      for (let step = 0.25; step <= 45; step += 0.25) {
+        const ahead = Math.sign(miss(step)) !== Math.sign(miss(step - 0.25));
+        const behind = Math.sign(miss(-step)) !== Math.sign(miss(-step + 0.25));
+        if (ahead || behind) {
+          best = ahead ? step : -step;
+          break;
+        }
+      }
+      at.applyAxisAngle(axis, best * DEG);
+      way.applyAxisAngle(axis, best * DEG);
+    }
+    this.wake();
+  }
+
+  /** Where the orbit is now, and the bearing it's going on: for saving as its start. */
+  orbitNow() {
+    if (!this.orbitAt) return null;
+    return { longitude: this.lon, latitude: this.lat, travel: bearingOf(this.orbitAt, this.orbitWay) };
+  }
+
+  private flyOrbit(dt: number, calm: boolean) {
+    if (!this.orbitAt) this.restartOrbit();
+    const at = this.orbitAt!, way = this.orbitWay;
+    if (!calm) {
+      // Along the great circle: both turn about the axis square to them
+      const axis = new Vector3().crossVectors(at, way).normalize();
+      const angle = CONFIG.orbit.speed * dt * DEG;
+      at.applyAxisAngle(axis, angle).normalize();
+      way.applyAxisAngle(axis, angle).normalize();
+    }
+    this.lon = Math.atan2(at.x, at.z) / DEG;
+    this.lat = Math.asin(clamp(at.y, -1, 1)) / DEG;
+    // The view looks off to the side; a positive heading turns screen-up west of north
+    this.heading = -(bearingOf(at, way) + CONFIG.orbit.look);
+  }
+
+  /** Whether the user has the globe: the orbit stops and the pointer and keys work. */
+  free = false;
+  private get locked() {
+    return CONFIG.controls.locked && !this.free;
+  }
+
+  /** Hands the globe to the user, or takes it back: the orbit then carries on from where
+   * the user left it, on the bearing it was flying. */
+  setFree(free: boolean) {
+    if (free === this.free) return;
+    if (!free && this.orbitAt) {
+      const travel = bearingOf(this.orbitAt, this.orbitWay);
+      this.orbitAt = toWorld(this.lon, this.lat).normalize();
+      this.orbitWay.copy(towards(this.orbitAt, travel));
+    }
+    this.free = free;
+    this.dragging = false;
+    this.wake();
+  }
+
   /** Moves the camera on by dt seconds. Returns whether it's still moving. */
-  update(dt: number): boolean {
+  update(dt: number, calm = false): boolean {
     const before = { lat: this.lat, lon: this.lon, distance: this.distance };
+    const orbiting = !this.free && (CONFIG.orbit.speed > 0 || CONFIG.controls.locked);
+    if (orbiting) {
+      this.dragging = false;
+      this.pending.lon = this.pending.lat = this.pending.heading = 0;
+      this.spin.lon = this.spin.lat = this.spin.heading = 0;
+    }
     if (this.dragging) {
       this.lon += this.pending.lon;
       this.lat += this.pending.lat;
@@ -142,9 +246,10 @@ export class GlobeControls {
       if (Math.abs(this.spin.heading) < 0.02) this.spin.heading = 0;
     }
     this.pending.lon = this.pending.lat = this.pending.heading = 0;
+    if (orbiting) this.flyOrbit(dt, calm);
     this.heading = ((this.heading + 540) % 360) - 180;
     const max = CONFIG.view.maxLatitude;
-    if (Math.abs(this.lat) > max) {
+    if (!orbiting && Math.abs(this.lat) > max) {
       this.lat = clamp(this.lat, -max, max);
       this.spin.lat = 0;
     }
@@ -178,7 +283,7 @@ export class GlobeControls {
     this.place(this.camera, this.lon, this.lat, this.distance);
     return this.dragging || this.spin.lon !== 0 || this.spin.lat !== 0 || this.spin.heading !== 0 || this.blend !== goal
       || this.zoom !== this.targetZoom || this.horizonZoom !== this.targetHorizonZoom
-      || CONFIG.controls.autoRotate !== 0;
+      || CONFIG.controls.autoRotate !== 0 || (CONFIG.orbit.speed > 0 && !calm);
   }
 
   place(camera: PerspectiveCamera, lon: number, lat: number, distance: number) {
@@ -217,6 +322,7 @@ export class GlobeControls {
   }
 
   private down(e: PointerEvent) {
+    if (this.locked) return;
     const turn = e.button === 2 || (e.button === 0 && e.shiftKey);
     if (e.button !== 0 && !turn) return;
     if (turn && this.mode !== "horizon") return;
@@ -285,6 +391,7 @@ export class GlobeControls {
 
   private wheel(e: WheelEvent) {
     e.preventDefault();
+    if (this.locked) return;
     const pixels = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? this.height : 1);
     this.zoomBy(-clamp(pixels, -240, 240) * (e.ctrlKey ? 0.006 : 0.0012));
   }
@@ -298,6 +405,7 @@ export class GlobeControls {
   }
 
   private key(e: KeyboardEvent) {
+    if (this.locked) return;
     const push = 60 * (1.2 - (this.mode === "horizon" ? 1 : this.zoom));
     if (e.key === "ArrowLeft") this.spin.lon = -push;
     else if (e.key === "ArrowRight") this.spin.lon = push;

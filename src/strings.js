@@ -1,40 +1,49 @@
 // Every piece of text the app shows.
 export const STRINGS = {
+  title: "Orbit",
+
   // Placeholders: lorem ipsum until the copy is written
-  title: "Lorem ipsum",
   globeLabel: "Lorem ipsum dolor sit amet, consectetur adipiscing",
   noWebGL: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor.",
   loadError: "Lorem ipsum dolor sit amet, consectetur adipiscing elit.",
 
+  menu: {
+    label: "Menu",
+    layers: "Layers",
+    look: "Look",
+    settings: "Settings",
+  },
+  restart: "Restart",
   view: {
-    label: "View",
-    globe: "Globe",
-    horizon: "Horizon",
+    horizon: "Horizon view",
+    globe: "Globe view",
   },
 
+  // Not wired to the globe yet
+  layers: {
+    cities: "Cities",
+    temperature: "Temperature",
+    hotspots: "Hotspots",
+    wind: "Wind",
+    borders: "Borders",
+  },
+
+  // Each look's name is a setting: CONFIG.film.<look>.name
   film: {
-    label: "Film",
     none: "None",
-    // Each look's name in the menu is a setting: CONFIG.film.<look>.name
   },
 
+  // Placeholders until the settings are decided
+  settings: {
+    first: "Lorem ipsum",
+    second: "Dolor sit amet",
+    third: "Consectetur",
+  },
+
+  // Names for the weather data in the dev editor
   weather: {
-    label: "Show",
-    none: "None",
     humidity: "Humidity",
     temperature: "Temperature",
     wind: "Wind speed",
-    source: "NASA GEOS-FP",
-  },
-
-  playback: {
-    play: "Play",
-    pause: "Pause",
-    time: "{date}, {time} UTC",
-  },
-
-  sun: {
-    label: "Sun position",
-    time: "{time} UTC",
   },
 };

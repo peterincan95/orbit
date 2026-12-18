@@ -7,45 +7,59 @@
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
-    <canvas id="globe" tabindex="0" role="img"></canvas>
+    <canvas id="globe" tabindex="-1" role="img"></canvas>
+
+    <nav class="menu film-ui" id="menu">
+      <div class="menu-scrim" aria-hidden="true"></div>
+      <div class="menu-group" data-group="layers">
+        <button type="button" class="menu-heading" aria-expanded="false" aria-controls="layers-list" data-copy="menu.layers"></button>
+        <ul class="menu-list" id="layers-list" hidden>
+          <!-- Not wired to the globe yet -->
+          <li><label class="check"><input type="checkbox" data-layer="cities" /><span data-copy="layers.cities"></span></label></li>
+          <li><label class="check"><input type="checkbox" data-layer="temperature" /><span data-copy="layers.temperature"></span></label></li>
+          <li><label class="check"><input type="checkbox" data-layer="hotspots" /><span data-copy="layers.hotspots"></span></label></li>
+          <li><label class="check"><input type="checkbox" data-layer="wind" /><span data-copy="layers.wind"></span></label></li>
+          <li><label class="check"><input type="checkbox" data-layer="borders" checked /><span data-copy="layers.borders"></span></label></li>
+        </ul>
+      </div>
+      <div class="menu-group" data-group="look">
+        <button type="button" class="menu-heading" aria-expanded="false" aria-controls="look-list" data-copy="menu.look"></button>
+        <ul class="menu-list" id="look-list" hidden></ul>
+      </div>
+      <div class="menu-group" data-group="settings">
+        <button type="button" class="menu-heading" aria-expanded="false" aria-controls="settings-list" data-copy="menu.settings"></button>
+        <ul class="menu-list" id="settings-list" hidden>
+          <!-- Placeholders, not wired yet -->
+          <li><label class="check"><input type="checkbox" checked /><span data-copy="settings.first"></span></label></li>
+          <li><label class="check"><input type="checkbox" /><span data-copy="settings.second"></span></label></li>
+          <li><label class="check"><input type="checkbox" /><span data-copy="settings.third"></span></label></li>
+        </ul>
+      </div>
+    </nav>
+
+    <!-- Shows the view a click goes to: the globe from the horizon, the horizon from the globe -->
+    <button type="button" class="view-toggle corner film-ui" id="view-toggle" data-shows="globe">
+      <svg class="icon-globe" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="8.5" />
+        <ellipse cx="12" cy="12" rx="3.6" ry="8.5" />
+        <path d="M3.5 12h17" />
+      </svg>
+      <svg class="icon-horizon" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M2.5 17.5c4.5-4.2 14.5-4.2 19 0" />
+        <circle cx="12" cy="9" r="2.4" />
+        <path d="M12 3.6v1.2M6.6 9h1.2M16.2 9h1.2M8.2 5.2l.8.8M15.8 5.2l-.8.8" />
+      </svg>
+    </button>
+    <button type="button" class="restart corner film-ui" id="restart">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" />
+        <path d="M4.5 3.8v4.4h4.4" />
+      </svg>
+    </button>
+    <h1 class="title film-ui" id="title" data-copy="title"></h1>
+    <div class="veil" id="veil" aria-hidden="true"></div>
     <p id="notice" class="notice" role="status" hidden></p>
-    <div class="top-bar">
-      <div class="views" id="views" role="radiogroup">
-        <button type="button" role="radio" data-view="globe" data-copy="view.globe"></button>
-        <button type="button" role="radio" data-view="horizon" data-copy="view.horizon"></button>
-      </div>
-      <div class="film-bar">
-        <label class="visually-hidden" for="film" data-copy="film.label"></label>
-        <select id="film" class="weather-menu">
-          <option value="none" data-copy="film.none"></option>
-          <option value="kodak"></option>
-          <option value="sixteen"></option>
-          <option value="polaroid"></option>
-          <option value="technicolor"></option>
-          <option value="vhs"></option>
-          <option value="nasaTv"></option>
-        </select>
-      </div>
-      <div class="playback" id="playback">
-        <label class="visually-hidden" for="weather" data-copy="weather.label"></label>
-        <select id="weather" class="weather-menu">
-          <option value="none" data-copy="weather.none"></option>
-          <option value="humidity" data-copy="weather.humidity"></option>
-          <option value="temperature" data-copy="weather.temperature"></option>
-          <option value="wind" data-copy="weather.wind"></option>
-        </select>
-        <span class="playing" id="playing" hidden>
-          <button type="button" id="play" class="play"><span class="play-icon" aria-hidden="true"></span></button>
-          <output id="data-time"></output>
-          <span class="source" data-copy="weather.source"></span>
-        </span>
-      </div>
-    </div>
-    <form class="sun" id="sun-control">
-      <label for="sun" data-copy="sun.label"></label>
-      <input id="sun" type="range" min="0" max="24" step="0.05" />
-      <output id="sun-time" for="sun"></output>
-    </form>
+
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

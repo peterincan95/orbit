@@ -28,6 +28,20 @@ export function activeLens(): LensSettings {
   return { ...CONFIG.lens, ...settings };
 }
 
+/** Settings part way from one set to another: numbers and colours blend. */
+function mixSettings(from: LensSettings, to: LensSettings, t: number): LensSettings {
+  const out = { ...to } as Record<string, unknown>;
+  const a = from as Record<string, unknown>, b = to as Record<string, unknown>;
+  for (const key of Object.keys(b)) {
+    const x = a[key], y = b[key];
+    if (typeof x === "number" && typeof y === "number") out[key] = x + (y - x) * t;
+    else if (typeof x === "string" && typeof y === "string" && x.startsWith("#") && y.startsWith("#")) {
+      out[key] = `#${new Color(x).lerp(new Color(y), t).getHexString()}`;
+    }
+  }
+  return out as LensSettings;
+}
+
 /** Smooth noise, -1 to 1, for gate weave and flicker. */
 const wobble = (t: number, seed: number) =>
   (Math.sin(t * 1.3 + seed) + Math.sin(t * 2.9 + seed * 2.1) * 0.6 + Math.sin(t * 7.1 + seed * 3.7) * 0.3) / 1.9;
@@ -286,6 +300,13 @@ export class Lens {
     video: { value: [0, 480, 0, 0] }, smears: { value: [0, 0, 0, 0] }, monoFilter: { value: new Vector3(1, 1, 1) },
   });
   private settings: LensSettings = CONFIG.lens;
+  /** The film as it was drawn last frame, for the page to match: settings (part way through a
+   * blend if one is running), the frame's wander in the gate (share of the screen, as in uv),
+   * its brightness and its film frame number */
+  readonly film = { settings: CONFIG.lens as LensSettings, weaveX: 0, weaveY: 0, flicker: 1, frame: 0 };
+  /** A change of film look blends over CONFIG.film.transition seconds */
+  private blend: { from: LensSettings; to: LensSettings; start: number } | null = null;
+  private look = CONFIG.film.look;
   private blurSteps = 0;
   private width = 0;
   private height = 0;
@@ -309,7 +330,24 @@ export class Lens {
   }
 
   refresh() {
-    const lens = (this.settings = activeLens()), { performance } = CONFIG;
+    const target = activeLens();
+    if (CONFIG.film.look !== this.look && CONFIG.film.transition > 0) {
+      // From wherever it is now, even part way through another blend
+      this.blend = { from: this.settings, to: target, start: -1 };
+    } else if (this.blend) this.blend.to = target;
+    else this.apply(target);
+    this.look = CONFIG.film.look;
+    const steps = Math.round(CONFIG.performance.motionBlurSteps);
+    if (steps !== this.blurSteps) {
+      this.blurSteps = steps;
+      this.motion.material.defines = { BLUR_STEPS: steps };
+      this.motion.material.needsUpdate = true;
+    }
+  }
+
+  /** Sets the uniforms from a set of lens settings. */
+  private apply(lens: LensSettings) {
+    this.settings = lens;
     this.first.uniforms.threshold.value = lens.bloomThreshold;
     this.up.uniforms.spread.value = lens.bloomSpread;
     this.finish.uniforms.look.value = [lens.exposure, lens.contrast, lens.saturation, lens.bloom];
@@ -326,16 +364,17 @@ export class Lens {
     const glow = new Color(lens.bloomTint);
     this.finish.uniforms.bloomTint.value.set(glow.r, glow.g, glow.b);
     this.motion.uniforms.longest.value = lens.motionBlurMax;
-    const steps = Math.round(performance.motionBlurSteps);
-    if (steps !== this.blurSteps) {
-      this.blurSteps = steps;
-      this.motion.material.defines = { BLUR_STEPS: steps };
-      this.motion.material.needsUpdate = true;
-    }
   }
 
   /** @param earlier the camera when the shutter opened, or null for no motion blur */
   render(renderer: WebGLRenderer, camera: PerspectiveCamera, earlier: PerspectiveCamera | null, time: number) {
+    if (this.blend) {
+      const b = this.blend;
+      if (b.start < 0) b.start = time;
+      const t = Math.min(1, (time - b.start) / Math.max(0.01, CONFIG.film.transition));
+      this.apply(t >= 1 ? b.to : mixSettings(b.from, b.to, t * t * (3 - 2 * t)));
+      if (t >= 1) this.blend = null;
+    }
     let image: Texture = this.scene.texture;
     if (earlier) {
       const u = this.motion.uniforms, t = Math.tan((camera.fov * DEG) / 2);
@@ -374,8 +413,9 @@ export class Lens {
     const frame = Math.floor(time * 24);
     u.weave.value.set(wobble(time, 1) * lens.weave, wobble(time, 5) * lens.weave);
     const flutter = Math.sin(frame * 12.9898) * 43758.5453;
-    u.film.value = [lens.grainSize, lens.grainColour, lens.softness,
-      1 + lens.flicker * (2 * (flutter - Math.floor(flutter)) - 1)];
+    const flicker = 1 + lens.flicker * (2 * (flutter - Math.floor(flutter)) - 1);
+    u.film.value = [lens.grainSize, lens.grainColour, lens.softness, flicker];
+    Object.assign(this.film, { settings: lens, weaveX: u.weave.value.x, weaveY: u.weave.value.y, flicker, frame });
     u.video.value = [lens.scanLines, Math.max(10, lens.scanLineCount), lens.tracking, lens.dust];
     u.smears.value = [lens.colourBleed, lens.smear, lens.monochrome, frame % 1000];
     this.finish.render(renderer, null);
@@ -384,7 +424,7 @@ export class Lens {
   /** Whether the film moves on its own (weave or flicker), so frames must keep coming. */
   get moving() {
     const s = this.settings;
-    return s.weave > 0 || s.flicker > 0 || s.tracking > 0 || s.dust > 0;
+    return !!this.blend || s.weave > 0 || s.flicker > 0 || s.tracking > 0 || s.dust > 0;
   }
 
   dispose() {

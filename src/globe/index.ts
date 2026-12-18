@@ -49,6 +49,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
 
   const time = new Date(CONFIG.sun.time);
   const sun = new Vector3();
+  controls.sun = sun;
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
   let frame = 0;             // the waiting requestAnimationFrame
@@ -138,7 +139,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     seconds += dt;
     dirty = false;
 
-    const moving = controls.update(dt);
+    const moving = controls.update(dt, calm.matches);
     let animating = false;
     for (const layer of layers) if (layer.update?.(seconds, dt)) animating = true;
     for (const step of animations) if (step(seconds, dt)) animating = true;
@@ -214,6 +215,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     },
     refresh,
     wake,
+    /** The film look as last drawn, so page elements can match it. */
+    film: () => lens.film,
     load: () => textures.load(),
     stats: () => ({
       ...stats, width: canvas.width, height: canvas.height, scale,

@@ -1,6 +1,8 @@
 # Globe Visual
 
-Template for cinematic globes, meant to be copied into new projects. README.md has the file map, data layer API and texture pipeline.
+Orbit: a scenic flight round the Earth, built on what began as a cinematic globe template. README.md has the file map, data layer API and texture pipeline.
+
+- The app: in the horizon view the camera is locked and flies its own orbit (`CONFIG.orbit`), starting over Europe at sunrise; the Globe/Horizon toggle (bottom left) hands the globe to the user in the globe view, and the orbit carries on from there on return. Restart (bottom right) replays the opening; a reload carries on from where the orbit was. The page opens from black, shows the title, then the menu (Layers, Look, Settings) across the top, shown while the pointer is in the top third (`src/ui/`). Look applies the film looks; Layers and Settings are placeholders, not wired yet.
 
 - Look settings live in `src/config.js` and UI text in `src/strings.js` (Peter writes the copy). The dev editor loads on the dev server only. Use the `carto-dev-editor` skill when adding features.
 - Keep `src/globe/` free of page code and frameworks.
