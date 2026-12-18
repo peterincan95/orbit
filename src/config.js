@@ -43,9 +43,9 @@ export const CONFIG = {
 
   menu: {
     revealZone: 0.33, // 0.1–0.6, share of the screen from the top where the pointer shows the menu
-    fadeIn: 0.3, // seconds, 0–3
-    fadeOut: 0.6, // seconds, 0–4
-    hideDelay: 0.8, // seconds, 0–4, before it fades once the pointer leaves
+    fadeIn: 0.25, // seconds, 0–3
+    fadeOut: 0.25, // seconds, 0–4
+    hideDelay: 0,   // seconds, 0–4, before it fades once the pointer leaves
     firstHold: 3, // seconds, 0–10, it stays after the opening before following the pointer
   },
   restart: {
@@ -64,8 +64,8 @@ export const CONFIG = {
   },
 
   sun: {
-    time: "2026-09-27T04:15:00Z", // UTC
-    dayOfYear: 270, // 1–365, the date the sun is set to (172 = 21 June, 355 = 21 December)
+    time: "2024-10-10T04:15:00Z", // UTC
+    dayOfYear: 284, // 1–365, the date the sun is set to (172 = 21 June, 355 = 21 December)
     visible: true,  // the sun's disc in the sky (its glow in the air stays)
     intensity: 15.6, // 0–40
     color: "#fff4e6",
@@ -101,11 +101,38 @@ export const CONFIG = {
     height: 0.0035, // Earth radii, 0–0.02
     shadow: 0.6, // 0–1, darkness of shadows on the surface
     relief: 1.6, // 0–5, strength of shading within the clouds
-    driftSpeed: 0.02, // degrees per second, -0.5 to 0.5
+    driftSpeed: 0.02, // degrees per second, -0.5 to 0.5, the still map near the poles
+    // Satellite clouds: a day of weather, 9–10 Oct 2024 (scripts/prep_storms.py)
+    satellite: true, // off: the still cloud map everywhere
+    startTime: "2024-10-10T00:00:00Z", // UTC, where the day's loop starts
+    hoursPerSecond: 0.25, // 0–2, how fast the day plays
+    clearAt: 283, // kelvin, 230–300, cloud tops warmer than this are clear
+    solidAt: 236, // kelvin, 200–280, colder than this are solid cloud
+    detail: 14, // kelvin, 0–40, strength of the fine detail added to the satellite clouds
+    detailScale: 260, // 50–1000, size of that detail (higher is finer)
+    moonlight: 3, // 0–10, how much the night light shows the clouds
+  },
+
+  lightning: {
+    visible: true,
+    rate: 120, // flashes per second over the whole globe, 0–400 (the real Earth has about 45)
+    brightness: 14, // 0–40
+    size: 0.006, // Earth radii, 0.001–0.03, the glow round a flash (0.006 is about 40 km)
+    decay: 0.06, // seconds, 0.02–0.3, how fast each stroke fades
+    color: "#dfe6ff",
+  },
+
+  aurora: {
+    visible: true,
+    kp: 8, // 0–9, storm strength: the oval grows towards the equator (the real storm reached 8.7 late on 10 Oct)
+    brightness: 1, // 0–5
+    speed: 1, // 0–5, how fast the curtains move
+    green: "#3dff7a",
+    red: "#ff3050",
   },
 
   night: {
-    lightsColor: "#ffa24a",
+    lightsColor: "#ffc64d",
     lightsBrightness: 9, // 0–40
     lightsCore: 1.2, // 0.5–3, higher keeps only the brightest cities
     glow: 0.6, // 0–4, light scattered around cities
@@ -183,7 +210,7 @@ export const CONFIG = {
   },
 
   borders: {
-    visible: true,
+    visible: false,
     color: "#ffffff",
     opacity: 0.35, // 0–1
   },
@@ -204,7 +231,7 @@ export const CONFIG = {
     bloomThreshold: 0.9, // 0–4
     bloomSpread: 0.75, // 0–1
     bloomTint: "#ffffff", // colour of the glow (reddish for film halation)
-    chromaticAberration: 0.0153,  // 0–0.03, share of the screen: how far the colours smear at the corners
+    chromaticAberration: 0.01,    // 0–0.03, share of the screen: how far the colours smear at the corners
     dispersionSteps: 8, // 3–32, taps along the smear: more is smoother and slower
     vignette: 0.35, // 0–1
     vignetteSoftness: 0.65, // 0.1–1
@@ -435,6 +462,7 @@ export const CONFIG = {
     motionBlurSteps: 8, // 4–24
     detailTextures: true, // load the detail: streamed map tiles, and 8k lights and clouds
     tileCache: 64, // 16–254, tiles kept in graphics memory per map (colour 1.4 MB each, relief and sea 0.7 MB)
+    auroraSteps: 16, // 4–48, samples through the aurora
     tileSharpness: 0, // -2–1, the detail asked of the tiles: 0 = about a map pixel per screen pixel, lower loads less
     anisotropy: 8, // 1–16, sharpness at the globe's edge
   },

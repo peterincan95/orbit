@@ -11,6 +11,7 @@ import { sunDirection, toWorld } from "./geo";
 import { Lens, activeLens } from "./lens";
 import { AirRaster } from "./raster";
 import { Stars } from "./stars";
+import { Storms } from "./storms";
 import { GlobeTextures } from "./textures";
 
 export interface GlobeLayer {
@@ -31,7 +32,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   const atmosphere = new Atmosphere();
   const textures = new GlobeTextures(renderer, wake);
   const raster = new AirRaster();
-  const earth = new Earth(atmosphere, textures, raster);
+  const storms = new Storms(renderer, wake);
+  const earth = new Earth(atmosphere, textures, raster, storms);
   const stars = new Stars();
   const lens = new Lens();
   const controls = new GlobeControls(canvas, wake);
@@ -147,6 +149,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     if (textures.stream(controls.camera, canvas.width, canvas.height, { x: -pe[8], y: -pe[9] }, now)) animating = true;
     for (const layer of layers) if (layer.update?.(seconds, dt)) animating = true;
     for (const step of animations) if (step(seconds, dt)) animating = true;
+    // Satellite clouds, lightning and aurora
+    if (storms.update(seconds, dt, controls.camera.position, calm.matches)) animating = true;
     if (textures.detailReady && textures.uniforms.detailFade.value < 1) {
       textures.uniforms.detailFade.value = Math.min(1, textures.uniforms.detailFade.value + dt / 0.6);
       animating = true;
@@ -177,6 +181,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   /** Applies CONFIG again: call it after changing a value. */
   function refresh() {
     earth.refresh();
+    storms.refresh();
     lens.refresh();
     ratio = Math.min(devicePixelRatio || 1, CONFIG.performance.maxPixelRatio);
     if (cssWidth) size();
@@ -221,10 +226,15 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     wake,
     /** The film look as last drawn, so page elements can match it. */
     film: () => lens.film,
-    load: () => textures.load(),
+    load: () => Promise.all([
+      textures.load(),
+      CONFIG.clouds.satellite ? storms.load("data/storms/").catch((error) => console.error(error)) : null,
+    ]),
+    /** The satellite clouds' hour, or null before they load */
+    get weatherTime() { return storms.time; },
     stats: () => ({
       ...stats, width: canvas.width, height: canvas.height, scale,
-      textureMB: (textures.memory + raster.bytes) / 1048576, detail: textures.detailReady,
+      textureMB: (textures.memory + raster.bytes + storms.bytes) / 1048576, detail: textures.detailReady,
       tiles: Object.fromEntries(textures.streams.map((set) => [set.name, set.count])),
     }),
     /** GPU time of one frame in ms, waiting for it to finish. Blocks the page: for tuning only. */
@@ -247,6 +257,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
       observer.disconnect();
       controls.dispose();
       textures.dispose();
+      storms.dispose();
       atmosphere.dispose();
       lens.dispose();
       renderer.dispose();

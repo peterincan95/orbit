@@ -13,5 +13,6 @@ Orbit: a scenic flight round the Earth, built on what began as a cinematic globe
 - It must stay smooth on Intel integrated graphics at 1080p. Check with `__globe.measure()` on the dev server; times vary a lot with the GPU's clock, so take medians.
 - Data that should look like part of the air goes through `globe.raster` (drawn in the earth shader, above the clouds). Its look is a 256-entry table built in JS from the layer's ramp, so Symbology edits need no shader changes. Other data goes in `addLayer`.
 - Weather layers (GEOS-FP, 10–16 Dec 2026): humidity is TQV (Claude's pick for Peter's "hourly humidity"; RH would need T and pressure too), temperature is T2M, wind is the speed from U10M/V10M. `public/data/<layer>` is built by `scripts/prep_weather.py`. One at a time on the globe; the menu has None.
+- Clouds are satellite infrared for 9–10 Oct 2024 (Milton), looping a day; the sun is set to that date. Lightning is placed in the coldest storm tops (estimated, Peter's pick); the aurora is fixed at Kp 8 (Peter allowed fudging the time). `src/globe/storms.ts`, built by `scripts/prep_storms.py`. The shader binds all 16 textures now: anything new must share one.
 - `Data/` and `Inspo/` are not in git.
 - Commit only when asked. Nothing is published.

@@ -7,6 +7,7 @@ import { CONFIG } from "../config.js";
 import { ATMOSPHERE_GLSL, INTEGRATE_GLSL, SUNLIGHT_GLSL, type Atmosphere } from "./atmosphere";
 import { DEG } from "./geo";
 import { Pass } from "./pass";
+import { MAX_FLASHES, type Storms } from "./storms";
 import type { AirRaster } from "./raster";
 import type { GlobeTextures } from "./textures";
 
@@ -54,6 +55,21 @@ uniform sampler2D rasterLook;  // 256 × 1: colour and opacity by value
 uniform vec3 rasterFrame;      // layer, next layer, blend
 uniform vec4 rasterShape;      // height, glow, on, unused
 uniform vec4 rasterGrid;       // u scale, u offset, v scale, v offset
+
+// A day of satellite clouds (storms.ts): two hourly infrared frames, blended
+uniform sampler2DArray cloudFrames;
+uniform vec4 cloudFrame;       // layer, next layer, blend, on
+uniform vec4 cloudSat;         // clear at (K), solid at (K), detail (K), detail scale
+uniform vec2 cloudCover;       // |sin latitude| where the data fades out: start, end
+uniform vec2 cloudSat2;        // moonlight on the clouds, unused
+// Lightning: up to ${MAX_FLASHES} flashes, each a direction and how bright now
+uniform vec4 flashes[${MAX_FLASHES}];
+uniform vec4 flashLook;        // count, radius (Earth radii), brightness, unused
+uniform vec3 flashColor;
+// Aurora round the magnetic poles
+uniform vec3 auroraPole;       // magnetic north, unit vector
+uniform vec4 auroraLook;       // Kp, brightness, time, on
+uniform vec3 auroraGreen, auroraRed;
 ${ATMOSPHERE_GLSL}
 ${SUNLIGHT_GLSL}
 ${INTEGRATE_GLSL}
@@ -133,6 +149,107 @@ float cloudAmount(float raw) {
   return smoothstep(cloudLook.y, cloudLook.y + cloudLook.z, raw);
 }
 
+// GMGSI's infrared count to brightness temperature (McIDAS)
+float irKelvin(float v) {
+  float c = v * 255.0;
+  return c > 176.0 ? 418.0 - c : (660.0 - c) * 0.5;
+}
+
+// Clouds at a point of their layer: x = cover, y = shape (cover and top height,
+// for the shading). Satellite clouds where there's data, the still map near the poles.
+// fine: how much of the small-scale detail a pixel can show, 0–1
+vec2 cloudsAt(vec3 at, vec2 dx, vec2 dy, float fine) {
+  vec2 q = mapUv(at);
+  float sat = cloudFrame.w * (1.0 - smoothstep(cloudCover.x, cloudCover.y, abs(at.y)));
+  vec2 c = vec2(0.0);
+  if (sat < 1.0) {
+    float raw = globeMap(skyMap, skyTiles, vec2(4.0, 2.0), q + vec2(cloudShape.w, 0.0), dx, dy).a;
+    c = vec2(cloudAmount(raw), raw);
+  }
+  if (sat > 0.0) {
+    float v = mix(textureGrad(cloudFrames, vec3(q, cloudFrame.x), dx, dy).r,
+                  textureGrad(cloudFrames, vec3(q, cloudFrame.y), dx, dy).r, cloudFrame.z);
+    float k = irKelvin(v);
+    if (fine > 0.0) {
+      vec3 s = at * cloudSat.w;
+      k += (valueNoise(s) * 0.6 + valueNoise(s * 3.1 + 4.7) * 0.4 - 0.5) * cloudSat.z * fine;
+    }
+    float cover = 1.0 - smoothstep(cloudSat.y, cloudSat.x, k);
+    float top = clamp((cloudSat.x - k) / (cloudSat.x - 200.0), 0.0, 1.0);
+    c = mix(c, vec2(cover, cover * 0.5 + top * 0.5), sat);
+  }
+  return c;
+}
+
+// ---- Aurora ----
+const float KM = 1.0 / 6371.0;
+
+// Emission at a point of the upper air (radius r > 1), in the aurora's colours
+vec3 auroraAt(vec3 p) {
+  float r = length(p);
+  float h = (r - 1.0) / KM;
+  vec3 u = p / r;
+  float s = dot(u, auroraPole);
+  float colat = degrees(acos(min(abs(s), 1.0)));   // from the nearer magnetic pole
+  if (colat > 42.0) return vec3(0.0);
+  float dark = smoothstep(0.12, -0.2, dot(u, sun));
+  if (dark <= 0.0) return vec3(0.0);
+  // Magnetic local time: 1 at midnight, -1 at noon
+  vec3 across = u - auroraPole * s;
+  vec3 night = auroraPole * dot(sun, auroraPole) - sun;
+  float midnight = dot(normalize(across), normalize(night)) * 0.5 + 0.5;
+  // Round the pole, seamless: a point on a circle in noise space
+  vec3 e1 = normalize(cross(auroraPole, vec3(0.0, 1.0, 0.0)));
+  vec3 e2 = cross(auroraPole, e1);
+  vec2 ring = normalize(vec2(dot(across, e1), dot(across, e2)));
+  float hemi = s > 0.0 ? 0.0 : 9.0;
+  float t = auroraLook.z;
+  float kp = auroraLook.x;
+  // The oval: further from the pole and wider on the night side, larger with Kp
+  float centre = mix(12.0 + 0.9 * kp, 20.0 + 1.6 * kp, midnight);
+  float width = mix(1.0 + 0.2 * kp, 2.2 + 0.45 * kp, midnight);
+  // Folds: the curtains' line wanders slowly
+  float wander = (valueNoise(vec3(ring * 1.7, t * 0.03 + hemi)) - 0.5) * width * 1.4
+               + (valueNoise(vec3(ring * 6.0, t * 0.08 + hemi)) - 0.5) * width * 0.45;
+  float x = (colat - centre - wander) / width;
+  float band = exp(-x * x * 2.0);
+  float thin = 0.35 + 0.04 * kp;
+  float y = (colat - centre - wander * 1.25 + width * 0.3) / thin;
+  float sheet = exp(-y * y);
+  // Fine rays along the field lines, flickering
+  float rays = 0.45 + 0.55 * valueNoise(vec3(ring * 70.0, t * 0.5 + hemi));
+  float strength = (band * 0.3 + sheet) * rays * (0.25 + 0.75 * midnight) * dark;
+  // Height: oxygen's green (557.7 nm) with a sharp lower edge, its red (630 nm) higher up
+  float green = smoothstep(92.0, 110.0, h) * exp(-max(h - 112.0, 0.0) / 42.0);
+  float red = exp(-pow((h - 230.0) / 80.0, 2.0)) * (0.04 + band * 0.1);
+  return (auroraGreen * green + auroraRed * red) * strength;
+}
+
+// Light of the aurora along a ray's stretch through its shell
+vec3 auroraAlong(vec3 from, vec3 rd, float t0, float t1, float jitter) {
+  vec3 sum = vec3(0.0);
+  float dt = (t1 - t0) / float(AURORA_STEPS);
+  for (int i = 0; i < AURORA_STEPS; i++) {
+    sum += auroraAt(from + rd * (t0 + (float(i) + jitter) * dt));
+  }
+  return sum * dt / KM * 0.01;
+}
+
+// How much aurora lights the ground or cloud below it
+float auroraOver(vec3 u) {
+  float s = dot(u, auroraPole);
+  float colat = degrees(acos(min(abs(s), 1.0)));
+  if (colat > 42.0) return 0.0;
+  vec3 across = u - auroraPole * s;
+  vec3 night = auroraPole * dot(sun, auroraPole) - sun;
+  float midnight = dot(normalize(across), normalize(night)) * 0.5 + 0.5;
+  float kp = auroraLook.x;
+  float centre = mix(12.0 + 0.9 * kp, 20.0 + 1.6 * kp, midnight);
+  float width = mix(1.0 + 0.2 * kp, 2.2 + 0.45 * kp, midnight) * 2.5;
+  float x = (colat - centre) / width;
+  return exp(-x * x) * (0.25 + 0.75 * midnight) * smoothstep(0.05, -0.2, dot(u, sun));
+}
+
 vec3 skyAt(float mu) {
   return texture(skyTable, vec2(((mu * 0.5 + 0.5) * 63.0 + 0.5) / 64.0, 0.5)).rgb * airLook.y;
 }
@@ -167,8 +284,29 @@ void main() {
     ? length(vec2(outwardPart / sunAxis, length(fromSun - outward * outwardPart))) : 1.0;
   vec3 disc = sunLight * sunDisc.y * smoothstep(sunDisc.x, sunDisc.x * 0.8, sunApart);
 
+  // The aurora's shell, from about 90 to 420 km up: where this ray is inside it
+  vec3 aurora = vec3(0.0);
+  if (auroraLook.w > 0.0) {
+    float outer = 1.0 + 420.0 * KM, inner = 1.0 + 88.0 * KM;
+    float outerHalf = outer * outer - off2;
+    if (outerHalf > 0.0) {
+      float jitter = noise(gl_FragCoord.xy + 17.0);
+      float t0 = max(along - sqrt(outerHalf), 0.0), t1 = along + sqrt(outerHalf);
+      float innerHalf = inner * inner - off2;
+      if (innerHalf > 0.0) {
+        // Down to the bottom of the shell, and out again beyond it if the ray misses the ground
+        aurora += auroraAlong(eye, rd, t0, along - sqrt(innerHalf), jitter);
+        if (!ground) aurora += auroraAlong(eye, rd, along + sqrt(innerHalf), t1, jitter);
+      } else {
+        aurora += auroraAlong(eye, rd, t0, t1, jitter);
+      }
+      aurora *= auroraLook.y;
+    }
+  }
+
+  // Above the air: only the aurora (it reaches higher than the air's top) and the sun
   if (airHalf <= 0.0 || along < 0.0) {
-    color = vec4(disc, 1.0);
+    color = vec4(disc + aurora, 1.0);
     return;
   }
 
@@ -179,7 +317,7 @@ void main() {
   air *= sunLight * airLook.x;
 
   if (!ground) {
-    color = vec4(air + disc * through, dot(through, vec3(1.0 / 3.0)));
+    color = vec4(air + aurora + disc * through, dot(through, vec3(1.0 / 3.0)));
     return;
   }
 
@@ -218,16 +356,17 @@ void main() {
   vec3 normal = normalize(n - east * tilt.x - north * tilt.y);
 
   // ---- Clouds: where the ray meets their layer, and their shadow below ----
-  vec2 drift = vec2(cloudShape.w, 0.0);
   float cloudR = 1.0 + cloudShape.x;
   vec3 cloudPoint = (eye + rd * (along - sqrt(cloudR * cloudR - off2))) / cloudR;
-  vec2 cloudUv = mapUv(cloudPoint) + drift;
-  float raw = globeMap(skyMap, skyTiles, vec2(4.0, 2.0), cloudUv, dx, dy).a;
-  float cloud = cloudAmount(raw) * cloudLook.x;
+  // Fine detail fades out where a pixel spans the detail noise
+  float fine = clamp(1.6 - length(dpx) * cloudSat.w * 1.2, 0.0, 1.0);
+  vec2 clouds = cloudsAt(cloudPoint, dx, dy, fine);
+  float raw = clouds.y;
+  float cloud = clouds.x * cloudLook.x;
 
   vec3 sunAcross = sun - mu * n;   // along the ground, towards the sun
   vec3 shadowFrom = normalize(n + sunAcross * cloudShape.x * 1.6 / max(mu, 0.12));
-  float shadow = cloudAmount(textureGrad(skyMap, mapUv(shadowFrom) + drift, dx * 1.5, dy * 1.5).a);
+  float shadow = mu > -0.15 ? cloudsAt(shadowFrom, dx * 1.5, dy * 1.5, 0.0).x : 0.0;
   float sunThrough = 1.0 - shadow * cloudShape.y * cloudLook.x;
 
   // ---- Light on the surface ----
@@ -289,14 +428,35 @@ void main() {
     vec3 across = sun - cmu * cloudPoint;
     float reach = 0.0016 + 1.5 * length(dpx);
     vec3 toSun = normalize(cloudPoint + across * reach / max(length(across), 0.25));
-    float ahead = textureGrad(skyMap, mapUv(toSun) + drift, dx, dy).a;
+    float ahead = cloudsAt(toSun, dx, dy, fine).y;
     float bump = (raw - ahead) * cloudShape.z * length(across);
     float shade = clamp(1.0 + bump * 2.2, 0.12, 1.7);
     float wrap = max((cmu + 0.06) / 1.06, 0.0);
     vec3 bright = cloudColor * cloudLook.w / PI * (cSun * wrap * shade + skyHere * 1.1);
-    bright += cloudColor * nightAmbient * 0.8 + cityGlow * 0.7;
+    bright += cloudColor * nightAmbient * cloudSat2.x + cityGlow * 0.7;
     float hides = mix(cloud, cloud * lightsLook.w, night);
     surface = mix(surface, bright, hides);
+  }
+
+  // ---- Lightning: flashes light their cloud from inside ----
+  if (flashLook.x > 0.0) {
+    float flash = 0.0, core = 0.0;
+    float r2 = 1.0 / (flashLook.y * flashLook.y);
+    for (int i = 0; i < ${MAX_FLASHES}; i++) {
+      if (float(i) >= flashLook.x) break;
+      vec3 d = cloudPoint - flashes[i].xyz;
+      float q = dot(d, d) * r2;
+      flash += flashes[i].w * (exp(-q) + 0.25 * exp(-q * 0.15));
+      core += flashes[i].w * exp(-q * 12.0);
+    }
+    // Inside cloud only: a clear patch shows just a trace of a neighbour's glow
+    surface += flashColor * flashLook.z * (flash * (0.03 + 0.97 * cloud) + core * 3.0 * cloud) * cloud;
+  }
+
+  // ---- The aurora's light on the clouds and ground ----
+  if (auroraLook.w > 0.0) {
+    float over = auroraOver(n);
+    if (over > 0.0) surface += auroraGreen * over * auroraLook.y * 0.006 * mix(albedo, vec3(1.0), cloud);
   }
 
   // ---- Data in the air, above the clouds ----
@@ -316,15 +476,16 @@ void main() {
     }
   }
 
-  color = vec4(air + surface * through, 0.0);
+  color = vec4(air + aurora + surface * through, 0.0);
 }`;
 
 export class Earth {
   readonly pass: Pass;
   private steps = 0;
+  private auroraSteps = 0;
   private clock = 0;
 
-  constructor(atmosphere: Atmosphere, private textures: GlobeTextures, raster: AirRaster) {
+  constructor(atmosphere: Atmosphere, private textures: GlobeTextures, raster: AirRaster, storms: Storms) {
     this.pass = new Pass(FRAGMENT, {
       ...atmosphere.uniforms,
       ...textures.uniforms,
@@ -340,6 +501,7 @@ export class Earth {
       lightsLook: { value: [1, 1, 1, 1] }, lightsColor: { value: new Color() }, lightsSwitch: { value: new Vector3() }, nightAmbient: { value: new Vector3() },
       airLook: { value: new Vector2() }, borderLook: { value: [1, 1, 1, 0] },
       ...raster.uniforms,
+      ...storms.uniforms,
     }, {
       transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: SrcAlphaFactor,
     });
@@ -372,9 +534,11 @@ export class Earth {
     u.borderLook.value = [line.r, line.g, line.b, borders.visible ? borders.opacity : 0];
     if (borders.visible) this.textures.loadBorders();
     const steps = Math.round(performance.atmosphereSteps);
-    if (steps !== this.steps) {
+    const auroraSteps = Math.round(performance.auroraSteps);
+    if (steps !== this.steps || auroraSteps !== this.auroraSteps) {
       this.steps = steps;
-      this.pass.material.defines = { AIR_STEPS: steps };
+      this.auroraSteps = auroraSteps;
+      this.pass.material.defines = { AIR_STEPS: steps, AURORA_STEPS: Math.round(performance.auroraSteps) };
       this.pass.material.needsUpdate = true;
     }
   }

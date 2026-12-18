@@ -41,6 +41,7 @@ npm run dev
 | `src/globe/textures.ts` | Preview, base and detail texture loading |
 | `src/globe/tiles.ts` | Streaming map tiles: which the view needs, the cache, the page table |
 | `src/globe/raster.ts` | An animated data raster drawn inside the air |
+| `src/globe/storms.ts` | Satellite clouds looping a day, lightning, aurora: frames on the GPU, flash scheduling, the shader's uniforms |
 | `src/layers/weather.ts` | The weather layers (humidity, temperature, wind): loads the chosen one's frames, builds its colour table |
 | `src/shared/` | Colour ramps, copied from carto-dev-editor |
 
@@ -96,6 +97,20 @@ python -P -u scripts/prep_weather.py humidity,temperature,wind 2026-12-10 7 2
 It reads only the variables it needs from each hourly `tavg1_2d_slv_Nx` file on the NCCS data portal, with range requests: about 2 MB per variable per hour instead of 49 MB a file. It fetches 6 hours at once; more and NASA's server answers 503 (busy). About 40 minutes for three variables. Add a layer in `LAYERS` in the script, a config object and a menu entry.
 
 Also on the globe: `setHour(0–24)`, `setTime(date)`, `controls.setView(lon, lat, zoom)`, `refresh()` after changing `CONFIG`, `stats()`, and `measure()` for frame cost in ms.
+
+## Storms: satellite clouds, lightning, aurora
+
+The clouds are a day of real weather, 9 Oct 2024 18:00 to 10 Oct 2024 17:00 UTC, as Hurricane Milton came ashore in Florida. They come from NOAA's Global Mosaic of Geostationary Satellite Imagery (GMGSI): GOES, Meteosat and Himawari blended hourly, infrared, about 8 km a pixel, 72.7°S to 72.7°N. The shader reads each frame's cloud-top temperature: warmer than `clouds.clearAt` is clear, colder than `clouds.solidAt` is solid, colder is taller. Noise adds detail finer than the data (`clouds.detail`). Near the poles, where the mosaic stops, the still cloud map takes over.
+
+Lightning flashes in the coldest storm tops of each hour (estimated, not lightning data): `scripts/prep_storms.py` lists them on a 0.5° grid and `storms.ts` picks places from that list, several strokes each, `lightning.rate` a second over the whole globe.
+
+The aurora is an oval round each magnetic pole (2024 positions), larger and further south on the night side, its size from `aurora.kp`. The real storm reached Kp 8.7 late on 10 Oct, a day after the clouds; the aurora is shown at that strength throughout. It's drawn as light in the air from about 90 to 420 km up: oxygen green low, red higher.
+
+```powershell
+python -u scripts/prep_storms.py
+```
+
+Downloads 24 hourly files (about 175 MB) into `.cache/gmgsi` from AWS (`noaa-gmgsi-pds`, no account) and writes `public/data/storms` (26 MB): one 4096 × 2048 frame an hour and `meta.json` with the storm cells. About a minute.
 
 ## Textures
 
