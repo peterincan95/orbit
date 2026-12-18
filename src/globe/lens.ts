@@ -99,6 +99,17 @@ uniform float aspect, time;
 uniform vec4 look;           // exposure, contrast, saturation, bloom
 uniform vec4 edges;          // aberration, vignette, vignette softness, grain
 uniform vec3 shadowTint;
+uniform int dispersionSteps;
+
+// Dispersion: like a lens bending each wavelength by a slightly different
+// amount. Rather than three separate images (red, green, blue), the picture is
+// taken many times along a line pointing out from the middle, each tap tinted
+// by its place in a rainbow (red outermost, blue innermost). Each channel's
+// tints add up to one, so white stays white and only edges get fringes.
+vec3 spectrum(float t) {     // t: 0 red … 1 blue
+  vec3 d = (t - vec3(0.12, 0.5, 0.88)) / vec3(0.26, 0.22, 0.26);
+  return exp(-d * d);
+}
 
 vec3 filmic(vec3 x) {        // ACES, Stephen Hill's fit
   x = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * x;
@@ -117,7 +128,18 @@ void main() {
   vec3 light;
   if (edges.x > 0.0) {
     vec2 shift = off * edges.x * r2 * 2.0;
-    light = vec3(texture(source, uv + shift).r, texture(source, uv).g, texture(source, uv - shift).b);
+    // Each pixel starts its taps a little further along, which turns steps
+    // into a smooth smear (the leftover speckle hides in the grain)
+    float n = float(dispersionSteps), jitter = hash(gl_FragCoord.xy + fract(time) * 97.0);
+    vec3 sum = vec3(0.0), weight = vec3(0.0);
+    for (int i = 0; i < 32; i++) {
+      if (i >= dispersionSteps) break;
+      float t = (float(i) + jitter) / n;
+      vec3 w = spectrum(t);
+      sum += texture(source, uv + shift * (1.0 - 2.0 * t)).rgb * w;
+      weight += w;
+    }
+    light = sum / weight;
   } else light = texture(source, uv).rgb;
   light += texture(bloomMap, uv).rgb * look.w;
   light *= 1.0 - edges.y * smoothstep(1.0 - edges.z, 1.15, sqrt(r2));
@@ -154,6 +176,7 @@ export class Lens {
   private finish = new Pass(FINISH, {
     source: { value: null }, bloomMap: { value: null }, aspect: { value: 1 }, time: { value: 0 },
     look: { value: [1, 1, 1, 0] }, edges: { value: [0, 0, 1, 0] }, shadowTint: { value: new Vector3() },
+    dispersionSteps: { value: 8 },
   });
   private blurSteps = 0;
   private width = 0;
@@ -183,6 +206,7 @@ export class Lens {
     this.up.uniforms.spread.value = lens.bloomSpread;
     this.finish.uniforms.look.value = [lens.exposure, lens.contrast, lens.saturation, lens.bloom];
     this.finish.uniforms.edges.value = [lens.chromaticAberration, lens.vignette, lens.vignetteSoftness, lens.grain];
+    this.finish.uniforms.dispersionSteps.value = Math.round(Math.min(32, Math.max(3, lens.dispersionSteps)));
     const black = new Color(lens.shadowTint).convertLinearToSRGB();
     this.finish.uniforms.shadowTint.value.set(black.r, black.g, black.b);
     this.motion.uniforms.longest.value = lens.motionBlurMax;

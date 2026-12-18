@@ -6,8 +6,18 @@ export const STRINGS = {
   noWebGL: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor.",
   loadError: "Lorem ipsum dolor sit amet, consectetur adipiscing elit.",
 
-  humidity: {
-    label: "Humidity",
+  view: {
+    label: "View",
+    globe: "Globe",
+    horizon: "Horizon",
+  },
+
+  weather: {
+    label: "Show",
+    none: "None",
+    humidity: "Humidity",
+    temperature: "Temperature",
+    wind: "Wind speed",
     source: "NASA GEOS-FP",
   },
 

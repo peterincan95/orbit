@@ -300,7 +300,7 @@ export class Earth {
     const u = this.pass.uniforms;
     const light = new Color(sun.color);
     u.sunLight.value.set(light.r, light.g, light.b).multiplyScalar(sun.intensity);
-    u.sunDisc.value.set(sun.discSize, sun.discBrightness / 10);
+    u.sunDisc.value.set(sun.discSize, sun.visible ? sun.discBrightness / 10 : 0);
     u.landLook.value = [land.brightness, land.saturation, land.contrast, land.relief];
     u.landTint.value.set(land.tint);
     u.deepColor.value.set(ocean.deepColor);

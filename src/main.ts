@@ -1,6 +1,6 @@
 import { CONFIG } from "./config.js";
 import { createGlobe } from "./globe";
-import { createHumidity } from "./layers/humidity";
+import { createWeather, WEATHER, type WeatherId } from "./layers/weather";
 import { STRINGS } from "./strings.js";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -8,11 +8,15 @@ const canvas = $<HTMLCanvasElement>("globe");
 const slider = $<HTMLInputElement>("sun");
 const readout = $<HTMLOutputElement>("sun-time");
 const notice = $("notice");
-const playback = $("playback");
+const menu = $<HTMLSelectElement>("weather");
+const playingRow = $("playing");
 const play = $<HTMLButtonElement>("play");
 const dataTime = $<HTMLOutputElement>("data-time");
 
 $("sun-control").addEventListener("submit", (event) => event.preventDefault());
+
+const views = $("views");
+const viewButtons = [...views.querySelectorAll<HTMLButtonElement>("[data-view]")];
 
 function applyStrings() {
   document.title = STRINGS.title;
@@ -21,6 +25,7 @@ function applyStrings() {
     const value = element.dataset.copy!.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], STRINGS);
     element.textContent = String(value);
   }
+  views.setAttribute("aria-label", STRINGS.view.label);
 }
 
 function start() {
@@ -39,13 +44,26 @@ function start() {
     showTime();
   });
 
-  // ---- Humidity, played as a loop ----
-  const humidity = createHumidity(globe);
+  // ---- Globe or horizon view ----
+  const showView = () => {
+    for (const button of viewButtons) button.setAttribute("aria-checked", String(button.dataset.view === globe.controls.mode));
+  };
+  for (const button of viewButtons) {
+    button.addEventListener("click", () => {
+      globe.controls.setMode(button.dataset.view === "horizon" ? "horizon" : "globe");
+      showView();
+    });
+  }
+  showView();
+
+  // ---- Weather, one variable at a time, played as a loop ----
+  const weather = createWeather(globe);
   let hour = 0;   // frames from the first, fractional
   let shownHour = -1;
   const dateFormat = new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
   const showPlayback = () => {
-    const meta = humidity.meta;
+    const meta = weather.meta;
+    playingRow.hidden = !meta;
     play.setAttribute("aria-pressed", String(CONFIG.playback.playing));
     play.setAttribute("aria-label", CONFIG.playback.playing ? STRINGS.playback.pause : STRINGS.playback.play);
     if (!meta) return;
@@ -57,13 +75,21 @@ function start() {
       .replace("{date}", dateFormat.format(time))
       .replace("{time}", time.toISOString().slice(11, 16));
   };
+  const choose = (value: string) => {
+    const id = (WEATHER as readonly string[]).includes(value) ? (value as WeatherId) : null;
+    menu.value = id ?? "none";
+    shownHour = -1;
+    weather.show(id).then(showPlayback).catch((error) => console.error(error));
+    showPlayback();
+  };
+  menu.addEventListener("change", () => choose(menu.value));
   play.addEventListener("click", () => {
     CONFIG.playback.playing = !CONFIG.playback.playing;
     showPlayback();
     globe.wake();
   });
   globe.animate((_, dt) => {
-    const meta = humidity.meta;
+    const meta = weather.meta;
     if (!meta) return false;
     const { playing, speed, sunFollowsData } = CONFIG.playback;
     const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -75,28 +101,52 @@ function start() {
       showSlider();
     }
     showPlayback();
-    return playing && !calm && CONFIG.humidity.visible;
+    return playing && !calm;
   });
-  humidity.load().then(() => {
-    playback.hidden = false;
-    showPlayback();
-  }).catch((error) => console.error(error));
+  choose(CONFIG.weather.show);
+
+  /** The same UTC time of day on another day of the year. */
+  const onDay = (time: Date, day: number) => {
+    const next = new Date(time);
+    next.setUTCMonth(0, Math.round(Math.min(366, Math.max(1, day))));
+    return next;
+  };
+  const dayOf = (time: Date) => Math.floor((time.getTime() - Date.UTC(time.getUTCFullYear(), 0, 1)) / 86400000) + 1;
 
   // The slider moves the sun until the config's own time changes
   let configTime = CONFIG.sun.time;
+  let configDay = CONFIG.sun.dayOfYear;
+  let configMode = CONFIG.view.mode;
+  let configWeather = CONFIG.weather.show;
   const refresh = () => {
     applyStrings();
     if (CONFIG.sun.time !== configTime) {
+      // A new time sets the day too
       configTime = CONFIG.sun.time;
       globe.setTime(new Date(configTime));
+      CONFIG.sun.dayOfYear = configDay = dayOf(globe.time);
+      showSlider();
+    } else if (CONFIG.sun.dayOfYear !== configDay) {
+      configDay = CONFIG.sun.dayOfYear;
+      globe.setTime(onDay(globe.time, configDay));
       showSlider();
     } else showTime();
+    if (CONFIG.weather.show !== configWeather) {
+      configWeather = CONFIG.weather.show;
+      choose(configWeather);
+    }
+    if (CONFIG.view.mode !== configMode) {
+      configMode = CONFIG.view.mode;
+      globe.controls.setMode(configMode === "horizon" ? "horizon" : "globe");
+      showView();
+    }
     shownHour = -1;
     showPlayback();
-    humidity.refresh();
+    weather.refresh();
     globe.refresh();
   };
 
+  globe.setTime(onDay(globe.time, CONFIG.sun.dayOfYear));
   showSlider();
   globe.load().catch((error) => {
     console.error(error);
@@ -105,21 +155,22 @@ function start() {
   });
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { __globe: globe, __config: CONFIG, __humidity: humidity });
+    Object.assign(window, { __globe: globe, __config: CONFIG, __weather: weather });
     // @ts-ignore: carto-dev-editor is a local JS package without types
     Promise.all([import("carto-dev-editor"), import("./editor-fields")]).then(([{ editor }, { editorFields }]) => {
       editor.register("settings", {
         refresh,
         fields: editorFields(),
         main: [
-          "CONFIG.sun.time", "CONFIG.sun.intensity",
+          "CONFIG.view.mode", "CONFIG.horizon.position", "CONFIG.horizon.curved", "CONFIG.horizon.flat",
+          "CONFIG.sun.time", "CONFIG.sun.dayOfYear", "CONFIG.sun.visible", "CONFIG.sun.intensity",
           "CONFIG.land.brightness", "CONFIG.land.relief",
           "CONFIG.ocean.deepColor", "CONFIG.ocean.shallowColor", "CONFIG.ocean.glint", "CONFIG.ocean.roughness",
           "CONFIG.clouds.opacity", "CONFIG.clouds.coverage", "CONFIG.clouds.shadow",
           "CONFIG.night.lightsColor", "CONFIG.night.lightsBrightness", "CONFIG.night.ambient", "CONFIG.night.switchVariation",
           "CONFIG.atmosphere.density", "CONFIG.atmosphere.thickness", "CONFIG.atmosphere.rayleighColor",
           "CONFIG.borders.visible", "CONFIG.stars.brightness",
-          "CONFIG.playback.speed", "CONFIG.playback.sunFollowsData",
+          "CONFIG.weather.show", "CONFIG.playback.speed", "CONFIG.playback.sunFollowsData",
           "CONFIG.lens.exposure", "CONFIG.lens.bloom", "CONFIG.lens.chromaticAberration", "CONFIG.lens.vignette", "CONFIG.lens.motionBlur",
         ],
         camera: {
@@ -128,23 +179,27 @@ function start() {
             "CONFIG.view.longitude": Number(globe.controls.lon.toFixed(2)),
             "CONFIG.view.latitude": Number(globe.controls.lat.toFixed(2)),
             "CONFIG.view.zoom": Number(globe.controls.zoom.toFixed(3)),
-            "CONFIG.view.panX": Number(globe.controls.pan.x.toFixed(3)),
-            "CONFIG.view.panY": Number(globe.controls.pan.y.toFixed(3)),
+            "CONFIG.view.mode": globe.controls.mode,
+            "CONFIG.horizon.zoom": Number(globe.controls.horizonZoom.toFixed(3)),
+            "CONFIG.horizon.heading": Number(globe.controls.heading.toFixed(1)),
           }),
         },
       });
+      // One Symbology layer per variable, all with the same properties
+      const units: Record<WeatherId, string> = { humidity: "kg/m²", temperature: "°C", wind: "m/s" };
+      const limits: Record<WeatherId, [number, number]> = { humidity: [0, 80], temperature: [-70, 50], wind: [0, 40] };
       editor.register("symbology", {
         refresh,
-        layers: [{
-          id: "humidity",
-          label: STRINGS.humidity.label,
+        layers: WEATHER.map((id) => ({
+          id,
+          label: STRINGS.weather[id],
           geometry: "polygon",
-          node: CONFIG.humidity,
-          visible: { get: () => humidity.shown, set: (on: boolean) => { humidity.shown = on; } },
+          node: CONFIG[id],
+          visible: { get: () => weather.isShown(id), set: (on: boolean) => weather.setShown(id, on) },
           props: {
             colormap: { type: "colormap" },
-            rampMin: { type: "number", min: 0, max: 80, step: 0.5, unit: "kg/m²" },
-            rampMax: { type: "number", min: 0, max: 80, step: 0.5, unit: "kg/m²" },
+            rampMin: { type: "number", min: limits[id][0], max: limits[id][1], step: 0.5, unit: units[id] },
+            rampMax: { type: "number", min: limits[id][0], max: limits[id][1], step: 0.5, unit: units[id] },
             scale: { type: "scale" },
             opacity: { type: "opacity" },
             transparentBelow: { type: "number", min: 0, max: 1, step: 0.01 },
@@ -153,7 +208,7 @@ function start() {
             glow: { type: "number", min: 0, max: 1, step: 0.01 },
           },
           own: ["colormap", "rampMin", "rampMax", "scale", "opacity", "transparentBelow", "opaqueAbove", "height", "glow"],
-        }],
+        })),
       });
       editor.register("performance", {
         stats: () => {
@@ -165,7 +220,7 @@ function start() {
             "Frame, CPU": `${s.frameMs.toFixed(1)} ms`,
             "Texture memory": `${s.textureMB.toFixed(0)} MB`,
             "Detail tiles": s.detail ? "loaded" : "loading",
-            "Humidity frames": humidity.meta?.frames ?? "loading",
+            "Weather frames": weather.meta?.frames ?? "none",
           };
         },
       });

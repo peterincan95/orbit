@@ -7,13 +7,24 @@ import urllib.request
 BLOCK = 512 * 1024
 
 
+def patient(call, attempts=8):
+    """Retries a request; a busy server (503, 429) gets a longer wait each time."""
+    for attempt in range(attempts):
+        try:
+            return call()
+        except OSError as error:
+            if attempt == attempts - 1:
+                raise
+            busy = getattr(error, "code", None) in (429, 503)
+            time.sleep(min(60, (5 if busy else 2) * 2 ** attempt))
+
+
 class RemoteFile(io.RawIOBase):
     def __init__(self, url, size=None):
         self.url, self.pos, self.blocks, self.fetched = url, 0, {}, 0
         if size is None:
             request = urllib.request.Request(url, method="HEAD")
-            with urllib.request.urlopen(request, timeout=60) as response:
-                size = int(response.headers["Content-Length"])
+            size = patient(lambda: int(urllib.request.urlopen(request, timeout=60).headers["Content-Length"]))
         self.size = size
 
     def readable(self): return True
@@ -27,16 +38,12 @@ class RemoteFile(io.RawIOBase):
     def _block(self, i):
         if i not in self.blocks:
             start, end = i * BLOCK, min(self.size, (i + 1) * BLOCK) - 1
-            for attempt in range(5):
-                try:
-                    request = urllib.request.Request(self.url, headers={"Range": f"bytes={start}-{end}"})
-                    with urllib.request.urlopen(request, timeout=120) as response:
-                        self.blocks[i] = response.read()
-                    break
-                except OSError:
-                    if attempt == 4:
-                        raise
-                    time.sleep(2 * (attempt + 1))
+            request = urllib.request.Request(self.url, headers={"Range": f"bytes={start}-{end}"})
+
+            def read():
+                with urllib.request.urlopen(request, timeout=120) as response:
+                    return response.read()
+            self.blocks[i] = patient(read)
             self.fetched += end - start + 1
         return self.blocks[i]
 

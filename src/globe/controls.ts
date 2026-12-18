@@ -1,38 +1,55 @@
-// Camera: orbits the globe with north up. Drag spins it, a release coasts,
-// wheel or pinch zooms between "whole globe with a margin" and "globe just
-// covers the screen". Both limits follow the window's shape. Right-drag (or
-// two fingers) pans: it slides the picture, like shifting a camera's lens, so
-// the globe can sit off-centre. The pan is kept through zooming: zooming in
-// draws it smaller, in step, so at full zoom the globe still covers the
-// screen, and zooming out brings it back.
+// Camera: orbits the globe with north up, in one of two views.
+//
+//   globe     the whole globe; wheel or pinch zooms between "whole globe with
+//             a margin" and "globe just covers the screen"
+//   horizon   close in, the globe's edge across the screen like a horizon,
+//             seen from orbit; wheel or pinch changes the height, from a
+//             curved horizon to a nearly flat one
+//
+// Drag spins the globe in both, and a release coasts. In the horizon view a
+// right-drag (or Shift-drag, or twisting two fingers) turns the view about the
+// globe's centre, sliding the horizon along its own circle. Going back to the
+// globe view turns north up again. The horizon view keeps
+// the camera looking at the globe's centre and shifts the picture down (a
+// lens shift, as a tilt-shift camera does), so the edge of the globe sits at
+// a set height on the screen. Switching views glides between the two.
 import { PerspectiveCamera } from "three";
 import { CONFIG } from "../config.js";
 import { DEG, toWorld } from "./geo";
 
+export type ViewMode = "globe" | "horizon";
+
 const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x));
+/** Tan of the globe's angular radius from a distance: its size on screen. */
+const sizeAt = (distance: number) => 1 / Math.sqrt(Math.max(distance * distance - 1, 1e-9));
 
 export class GlobeControls {
   readonly camera = new PerspectiveCamera(CONFIG.view.fieldOfView, 1, 0.01, 100);
   lat = CONFIG.view.latitude;
   lon = CONFIG.view.longitude;
+  /** Globe view zoom, 0–1 */
   zoom = CONFIG.view.zoom;
+  /** Horizon view zoom, 0–1: 0 is the most curved horizon, 1 the flattest */
+  horizonZoom = CONFIG.horizon.zoom;
+  /** Horizon view turn, degrees: the horizon slides round its circle, clockwise for positive */
+  heading = CONFIG.horizon.heading;
+  mode: ViewMode = CONFIG.view.mode === "horizon" ? "horizon" : "globe";
   distance = 4;
+  /** Lens shift, as a share of half the screen (y up): moves the picture, not the view */
+  shift = 0;
   /** Degrees per second, as seen on screen: used by the motion blur too. */
   velocity = { lat: 0, lon: 0, distance: 0 };
   dragging = false;
-  /** The pan as set, at the lowest zoom: a share of half the screen (x right, y up) */
-  pan = { x: CONFIG.view.panX, y: CONFIG.view.panY };
-  /** The pan as drawn at this zoom */
-  get shift() {
-    const k = Math.max(0, 1 - this.zoom);
-    return { x: this.pan.x * k, y: this.pan.y * k };
-  }
-  private panning = false;
+  private blend = this.mode === "horizon" ? 1 : 0;   // 0 globe, 1 horizon
   private targetZoom = this.zoom;
-  private spin = { lat: 0, lon: 0 };
-  private pending = { lat: 0, lon: 0 };
+  private targetHorizonZoom = this.horizonZoom;
+  private spin = { lat: 0, lon: 0, heading: 0 };
+  private pending = { lat: 0, lon: 0, heading: 0 };
+  /** The turn as drawn: the heading, eased out in the globe view */
+  private roll = 0;
+  private turning = false;
+  private twist = 0;
   private pointers = new Map<number, { x: number; y: number }>();
-  private width = 1;
   private pinch = 0;
   private height = 1;
   private abort = new AbortController();
@@ -49,10 +66,9 @@ export class GlobeControls {
     on("contextmenu", (e) => e.preventDefault());
   }
 
-  resize(width: number, height: number) {
-    this.width = width;
+  resize(_width: number, height: number) {
     this.height = height;
-    this.camera.aspect = width / height;
+    this.camera.aspect = _width / height;
     this.update(0);
   }
 
@@ -64,13 +80,34 @@ export class GlobeControls {
     return [at(t * Math.min(1, a) * (1 - CONFIG.view.margin)), at(t * Math.hypot(1, a) * 1.015)];
   }
 
-  setView(lon: number, lat: number, zoom: number, panX = this.pan.x, panY = this.pan.y) {
-    this.pan.x = panX;
-    this.pan.y = panY;
+  /** The globe view's camera distance at a zoom. */
+  private globeDistance(zoom: number) {
+    const [far, near] = this.limits();
+    return 1 + (far - 1) * Math.pow((near - 1) / (far - 1), zoom);
+  }
+
+  /** The horizon view's camera distance and lens shift at a zoom. */
+  private horizonView(zoom: number) {
+    const h = CONFIG.horizon, t = Math.tan(CONFIG.view.fieldOfView * DEG / 2), a = this.camera.aspect;
+    // The globe's radius on screen, in screen widths, then in half screen heights
+    const widths = h.curved * Math.pow(h.flat / h.curved, zoom);
+    const radius = 2 * widths * a;
+    const distance = Math.sqrt(1 + 1 / ((radius * t) ** 2));
+    // Shift the picture down until the globe's top edge sits at the horizon's height
+    return { distance, shift: (h.position * 2 - 1) - sizeAt(distance) / t };
+  }
+
+  setMode(mode: ViewMode) {
+    this.mode = mode;
+    this.wake();
+  }
+
+  setView(lon: number, lat: number, zoom: number) {
     this.lon = lon;
     this.lat = lat;
-    this.zoom = this.targetZoom = clamp(zoom, 0, 1);
-    this.spin.lat = this.spin.lon = 0;
+    if (this.mode === "horizon") this.horizonZoom = this.targetHorizonZoom = clamp(zoom, 0, 1);
+    else this.zoom = this.targetZoom = clamp(zoom, 0, 1);
+    this.spin.lat = this.spin.lon = this.spin.heading = 0;
     this.wake();
   }
 
@@ -80,11 +117,13 @@ export class GlobeControls {
     if (this.dragging) {
       this.lon += this.pending.lon;
       this.lat += this.pending.lat;
+      this.heading += this.pending.heading;
       if (dt > 0) {
         // Smoothed, so a release carries on at the hand's speed
         const k = 1 - Math.exp(-dt / 0.05);
         this.spin.lon += (this.pending.lon / dt - this.spin.lon) * k;
         this.spin.lat += (this.pending.lat / dt - this.spin.lat) * k;
+        this.spin.heading += (this.pending.heading / dt - this.spin.heading) * k;
         const fastest = CONFIG.controls.maxSpin / Math.max(1e-6, Math.hypot(this.spin.lon, this.spin.lat));
         if (fastest < 1) {
           this.spin.lon *= fastest;
@@ -95,24 +134,39 @@ export class GlobeControls {
       const decay = Math.exp(-dt / Math.max(0.01, CONFIG.controls.inertia / 3));
       this.lon += (this.spin.lon + CONFIG.controls.autoRotate) * dt;
       this.lat += this.spin.lat * dt;
+      this.heading += this.spin.heading * dt;
       this.spin.lon *= decay;
       this.spin.lat *= decay;
+      this.spin.heading *= decay;
       if (Math.hypot(this.spin.lon, this.spin.lat) < 0.02) this.spin.lon = this.spin.lat = 0;
+      if (Math.abs(this.spin.heading) < 0.02) this.spin.heading = 0;
     }
-    this.pending.lon = this.pending.lat = 0;
+    this.pending.lon = this.pending.lat = this.pending.heading = 0;
+    this.heading = ((this.heading + 540) % 360) - 180;
     const max = CONFIG.view.maxLatitude;
     if (Math.abs(this.lat) > max) {
       this.lat = clamp(this.lat, -max, max);
       this.spin.lat = 0;
     }
 
-    if (dt > 0) this.zoom += (this.targetZoom - this.zoom) * (1 - Math.exp(-dt / Math.max(0.01, CONFIG.controls.zoomSmoothing)));
+    // Zooms and the switch between views ease towards their targets
+    const ease = (seconds: number) => (dt > 0 ? 1 - Math.exp(-dt / Math.max(0.01, seconds)) : 0);
+    const z = ease(CONFIG.controls.zoomSmoothing);
+    this.zoom += (this.targetZoom - this.zoom) * z;
     if (Math.abs(this.targetZoom - this.zoom) < 0.0005) this.zoom = this.targetZoom;
-    const [far, near] = this.limits();
-    this.distance = 1 + (far - 1) * Math.pow((near - 1) / (far - 1), this.zoom);
-    const reach = CONFIG.controls.panReach;
-    this.pan.x = clamp(this.pan.x, -reach, reach);
-    this.pan.y = clamp(this.pan.y, -reach, reach);
+    this.horizonZoom += (this.targetHorizonZoom - this.horizonZoom) * z;
+    if (Math.abs(this.targetHorizonZoom - this.horizonZoom) < 0.0005) this.horizonZoom = this.targetHorizonZoom;
+    const goal = this.mode === "horizon" ? 1 : 0;
+    this.blend += (goal - this.blend) * ease(CONFIG.horizon.transition / 3);
+    if (Math.abs(goal - this.blend) < 0.001) this.blend = goal;
+
+    // Between the views: the height eases on a log scale, the shift alongside it
+    const b = this.blend * this.blend * (3 - 2 * this.blend);
+    const globe = this.globeDistance(this.zoom), horizon = this.horizonView(this.horizonZoom);
+    this.distance = 1 + Math.exp(Math.log(globe - 1) * (1 - b) + Math.log(horizon.distance - 1) * b);
+    this.shift = horizon.shift * b;
+    // The turn eases out the short way round
+    this.roll = this.heading * b;
 
     if (dt > 0) {
       this.velocity.lat = (this.lat - before.lat) / dt;
@@ -122,8 +176,9 @@ export class GlobeControls {
     this.lon = ((this.lon + 540) % 360) - 180;
 
     this.place(this.camera, this.lon, this.lat, this.distance);
-    return this.dragging || this.panning || this.spin.lon !== 0 || this.spin.lat !== 0
-      || this.zoom !== this.targetZoom || CONFIG.controls.autoRotate !== 0;
+    return this.dragging || this.spin.lon !== 0 || this.spin.lat !== 0 || this.spin.heading !== 0 || this.blend !== goal
+      || this.zoom !== this.targetZoom || this.horizonZoom !== this.targetHorizonZoom
+      || CONFIG.controls.autoRotate !== 0;
   }
 
   place(camera: PerspectiveCamera, lon: number, lat: number, distance: number) {
@@ -134,12 +189,12 @@ export class GlobeControls {
     toWorld(lon, lat, distance - 1, camera.position);
     camera.up.set(0, 1, 0);
     camera.lookAt(0, 0, 0);
+    // Turning about the line of sight turns the picture about the globe's centre
+    camera.rotateZ(this.roll * DEG);
     camera.updateMatrixWorld();
     camera.updateProjectionMatrix();
     // Lens shift: the picture moves, the view direction doesn't
-    const shift = this.shift;
-    camera.projectionMatrix.elements[8] = -shift.x;
-    camera.projectionMatrix.elements[9] = -shift.y;
+    camera.projectionMatrix.elements[9] = -this.shift;
     camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
 
@@ -156,19 +211,21 @@ export class GlobeControls {
     }
   }
 
+  /** The globe's radius on screen, in pixels. */
+  private radiusPixels() {
+    return (sizeAt(this.distance) / Math.tan(CONFIG.view.fieldOfView * DEG / 2)) * this.height / 2;
+  }
+
   private down(e: PointerEvent) {
-    if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
-      this.capture(e);
-      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      this.panning = true;
-      this.element.classList.add("panning");
-      return;
-    }
-    if (e.button !== 0) return;
+    const turn = e.button === 2 || (e.button === 0 && e.shiftKey);
+    if (e.button !== 0 && !turn) return;
+    if (turn && this.mode !== "horizon") return;
+    if (!this.pointers.size) this.turning = turn;
     this.capture(e);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.pinch = this.spread();
-    this.spin.lat = this.spin.lon = 0;
+    this.twist = this.angle();
+    this.spin.lat = this.spin.lon = this.spin.heading = 0;
     this.dragging = true;
     this.element.classList.add("dragging");
     this.wake();
@@ -180,22 +237,27 @@ export class GlobeControls {
     const dx = e.clientX - last.x, dy = e.clientY - last.y;
     last.x = e.clientX;
     last.y = e.clientY;
-    if (this.panning || this.pointers.size === 2) {
-      // Two fingers move half as far each as their midpoint does
-      // The globe follows the pointer at any zoom; near full zoom it barely moves
-      const share = (this.panning ? 1 : 0.5) / Math.max(0.15, 1 - this.zoom);
-      this.pan.x += (dx * 2 * share) / this.width;
-      this.pan.y -= (dy * 2 * share) / this.height;
-    } else {
-      const k = this.degreesPerPixel();
-      // Nearer the poles a pixel covers more degrees of longitude
-      this.pending.lon -= (dx * k) / Math.max(0.25, Math.cos(this.lat * DEG));
-      this.pending.lat += dy * k;
+    if (this.turning) {
+      // Sideways moves the horizon along its circle, following the pointer
+      this.pending.heading += (dx / Math.max(1, this.radiusPixels())) / DEG;
+      this.wake();
+      return;
     }
+    // The drag in the unturned picture's directions
+    const r = this.roll * DEG, c = Math.cos(r), s = Math.sin(r);
+    const ux = dx * c + dy * s, uy = -dx * s + dy * c;
+    const k = this.degreesPerPixel() / this.pointers.size;
+    // Nearer the poles a pixel covers more degrees of longitude
+    this.pending.lon -= (ux * k) / Math.max(0.25, Math.cos(this.lat * DEG));
+    this.pending.lat += uy * k;
     if (this.pointers.size === 2) {
       const spread = this.spread();
       if (this.pinch > 0) this.zoomBy(Math.log(spread / this.pinch) * 0.9);
       this.pinch = spread;
+      // Twisting two fingers turns the horizon view
+      const angle = this.angle();
+      if (this.mode === "horizon") this.pending.heading += ((angle - this.twist + 540) % 360) - 180;
+      this.twist = angle;
     }
     this.wake();
   }
@@ -203,13 +265,9 @@ export class GlobeControls {
   private up(e: PointerEvent) {
     if (!this.pointers.delete(e.pointerId)) return;
     this.pinch = this.spread();
-    if (this.panning) {
-      this.panning = false;
-      this.element.classList.remove("panning");
-      this.wake();
-      return;
-    }
+    this.twist = this.angle();
     if (this.pointers.size) return;
+    this.turning = false;
     this.dragging = false;
     this.element.classList.remove("dragging");
     this.wake();
@@ -220,19 +278,27 @@ export class GlobeControls {
     return a && b ? Math.hypot(a.x - b.x, a.y - b.y) : 0;
   }
 
+  private angle() {
+    const [a, b] = [...this.pointers.values()];
+    return a && b ? Math.atan2(b.y - a.y, b.x - a.x) / DEG : 0;
+  }
+
   private wheel(e: WheelEvent) {
     e.preventDefault();
     const pixels = e.deltaY * (e.deltaMode === 1 ? 32 : e.deltaMode === 2 ? this.height : 1);
     this.zoomBy(-clamp(pixels, -240, 240) * (e.ctrlKey ? 0.006 : 0.0012));
   }
 
+  /** Zooms whichever view is showing. */
   private zoomBy(amount: number) {
-    this.targetZoom = clamp(this.targetZoom + amount * CONFIG.controls.zoomSpeed, 0, 1);
+    const step = amount * CONFIG.controls.zoomSpeed;
+    if (this.mode === "horizon") this.targetHorizonZoom = clamp(this.targetHorizonZoom + step, 0, 1);
+    else this.targetZoom = clamp(this.targetZoom + step, 0, 1);
     this.wake();
   }
 
   private key(e: KeyboardEvent) {
-    const push = 60 * (1.2 - this.zoom);
+    const push = 60 * (1.2 - (this.mode === "horizon" ? 1 : this.zoom));
     if (e.key === "ArrowLeft") this.spin.lon = -push;
     else if (e.key === "ArrowRight") this.spin.lon = push;
     else if (e.key === "ArrowUp") this.spin.lat = push;

@@ -35,10 +35,10 @@ npm run dev
 | `src/globe/earth.ts` | The globe's shader: land, sea, clouds, night, air |
 | `src/globe/atmosphere.ts` | Scattering tables, redrawn only when the air's settings change |
 | `src/globe/lens.ts` | Motion blur, bloom and the final grade |
-| `src/globe/controls.ts` | Drag to spin, right-drag (or Shift, or two fingers) to pan, inertia, zoom limits, keyboard |
+| `src/globe/controls.ts` | Globe and horizon views, drag to spin, right-drag to turn the horizon, inertia, zoom limits, keyboard |
 | `src/globe/textures.ts` | Preview, base and detail texture loading |
 | `src/globe/raster.ts` | An animated data raster drawn inside the air |
-| `src/layers/humidity.ts` | The humidity layer: loads its frames, builds its colour table |
+| `src/layers/weather.ts` | The weather layers (humidity, temperature, wind): loads the chosen one's frames, builds its colour table |
 | `src/shared/` | Colour ramps, copied from carto-dev-editor |
 
 ## Add data
@@ -72,17 +72,25 @@ globe.raster.setTime(hours);                         // in frames; wraps, the la
 globe.animate((seconds, dt) => { ...; return true; });   // keep drawing while it plays
 ```
 
-`src/layers/humidity.ts` is the worked example: it builds the table from the layer's colour ramp, so its Symbology entry (ramp, range, scale, curve, opacity) works with no shader changes.
+`src/layers/weather.ts` is the worked example: it builds the table from the layer's colour ramp, so its Symbology entry (ramp, range, scale, curve, opacity) works with no shader changes.
 
-### Humidity
+### Weather
 
-A week of hourly total precipitable water vapour (TQV, kg/m²) from NASA GMAO's GEOS-FP model, 10–16 December 2026, averaged from the model's 0.3125° × 0.25° grid to 0.625° × 0.5° (20 MB download, 35 MB of graphics memory; full size is 65 MB and 140 MB). Pass a shrink of 1 for full size. Rebuild or change the week with:
+A week of hourly data from NASA GMAO's GEOS-FP model, 10–16 December 2026, averaged from the model's 0.3125° × 0.25° grid to 0.625° × 0.5°. The menu at the top left picks one at a time, or none; only the chosen one is loaded onto the graphics card (35 MB).
+
+| Layer | Model variables | Units | Stored range |
+| --- | --- | --- | --- |
+| Humidity | TQV, total precipitable water vapour | kg/m² | 0 to 80 |
+| Temperature | T2M, air 2 m above the ground | °C | −70 to 50 |
+| Wind speed | U10M and V10M, 10 m above the ground, combined | m/s | 0 to 40 |
+
+Rebuild them, or fetch another week, with:
 
 ```powershell
-python -P -u scripts/prep_humidity.py 2026-12-10 7 2
+python -P -u scripts/prep_weather.py humidity,temperature,wind 2026-12-10 7 2
 ```
 
-It reads only TQV from each hourly `tavg1_2d_slv_Nx` file on the NCCS data portal, with range requests: about 2 MB an hour instead of 49 MB. Change `VARIABLE` in the script for another field from that collection (QV2M, T2M...).
+It reads only the variables it needs from each hourly `tavg1_2d_slv_Nx` file on the NCCS data portal, with range requests: about 2 MB per variable per hour instead of 49 MB a file. It fetches 6 hours at once; more and NASA's server answers 503 (busy). About 40 minutes for three variables. Add a layer in `LAYERS` in the script, a config object and a menu entry.
 
 Also on the globe: `setHour(0–24)`, `setTime(date)`, `controls.setView(lon, lat, zoom)`, `refresh()` after changing `CONFIG`, `stats()`, and `measure()` for frame cost in ms.
 

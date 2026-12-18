@@ -155,7 +155,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     const blur = moving && dt > 0 && open > 0 && !calm.matches;
     if (blur) {
       controls.place(shutter, controls.lon - velocity.lon * open, controls.lat - velocity.lat * open,
-        Math.max(1.05, controls.distance - velocity.distance * open));
+        Math.max(1.003, controls.distance - velocity.distance * open));
     }
     draw(calm.matches ? 0 : dt, blur ? shutter : null);
 

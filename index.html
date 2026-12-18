@@ -9,10 +9,25 @@
   <body>
     <canvas id="globe" tabindex="0" role="img"></canvas>
     <p id="notice" class="notice" role="status" hidden></p>
-    <div class="playback" id="playback" hidden>
-      <button type="button" id="play" class="play"><span class="play-icon" aria-hidden="true"></span></button>
-      <output id="data-time"></output>
-      <span class="source" data-copy="humidity.source"></span>
+    <div class="top-bar">
+      <div class="views" id="views" role="radiogroup">
+        <button type="button" role="radio" data-view="globe" data-copy="view.globe"></button>
+        <button type="button" role="radio" data-view="horizon" data-copy="view.horizon"></button>
+      </div>
+      <div class="playback" id="playback">
+        <label class="visually-hidden" for="weather" data-copy="weather.label"></label>
+        <select id="weather" class="weather-menu">
+          <option value="none" data-copy="weather.none"></option>
+          <option value="humidity" data-copy="weather.humidity"></option>
+          <option value="temperature" data-copy="weather.temperature"></option>
+          <option value="wind" data-copy="weather.wind"></option>
+        </select>
+        <span class="playing" id="playing" hidden>
+          <button type="button" id="play" class="play"><span class="play-icon" aria-hidden="true"></span></button>
+          <output id="data-time"></output>
+          <span class="source" data-copy="weather.source"></span>
+        </span>
+      </div>
     </div>
     <form class="sun" id="sun-control">
       <label for="sun" data-copy="sun.label"></label>
