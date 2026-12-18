@@ -255,6 +255,8 @@ vec3 skyAt(float mu) {
   return texture(skyTable, vec2(((mu * 0.5 + 0.5) * 63.0 + 0.5) / 64.0, 0.5)).rgb * airLook.y;
 }
 
+float fifth(float x) { float x2 = x * x; return x2 * x2 * x; }
+
 float slope(float v) {   // square-root companded in the prep
   float s = (v * 255.0 - 128.0) / 127.0;
   return sign(s) * s * s;
@@ -341,7 +343,7 @@ void main() {
 
   // ---- Land and sea ----
   vec4 dayTexel = streamMap(textureGrad(dayMap, p, dx, dy), dayCache, dayTiles, p, dx, dy);
-  vec3 photo = pow(dayTexel.rgb, vec3(2.2));
+  vec3 photo = pow(max(dayTexel.rgb, vec3(1e-6)), vec3(2.2));
   // Ocean depth (r) and the water mask, rivers and lakes too (g)
   vec4 seaTexel = streamMap(textureGrad(seaMap, p, dx, dy), seaCache, seaTiles, p, dx, dy);
   float water = seaTexel.g * baseReady;
@@ -349,7 +351,7 @@ void main() {
   vec3 land = photo * landTint * landLook.x;
   float grey = dot(land, vec3(0.2126, 0.7152, 0.0722));
   land = max(mix(vec3(grey), land, landLook.y), 0.0);
-  land = 0.18 * pow(max(land, 0.0) / 0.18, vec3(landLook.z));
+  land = 0.18 * pow(max(land, vec3(1e-6)) / 0.18, vec3(landLook.z));
 
   float depth = 1.0 - seaTexel.r;
   vec3 sea = mix(shallowColor, deepColor, 1.0 - exp(-depth * 3.0 * oceanLook.x)) + photo * oceanLook.y;
@@ -380,22 +382,23 @@ void main() {
   vec3 surface = albedo / PI * (sunHere * lit * sunThrough + skyHere);
 
   // Sun glint: a GGX reflection, its roughness varied like wind on the water
-  // (pow bases kept at 0 or more: Apple GPUs return NaN, drawn black, for a base a hair below 0)
+  // No pow() here and no zero-length normalize: Apple GPUs can return NaN for pow(0, y) or a
+  // base a hair below 0, and the blur and bloom spread one NaN pixel into a blob
   if (water > 0.01 && mu > -0.1) {
     float wind = textureGrad(skyMap, p + vec2(0.37, 0.0), dx * 6.0, dy * 6.0).a;
     float alpha = clamp(oceanLook.w * (1.0 + (wind - 0.3) * 1.6 * glintVariation), 0.02, 1.0);
-    vec3 h = normalize(view + sun);
+    vec3 h = (view + sun) / max(length(view + sun), 1e-5);
     float nh = clamp(dot(n, h), 0.0, 1.0), nv = clamp(dot(n, view), 0.02, 1.0), nl = max(mu, 0.0);
     float a2 = alpha * alpha;
     float spread = nh * nh * (a2 - 1.0) + 1.0;
     float d = a2 / (PI * spread * spread);
     float k = alpha * 0.5;
     float g = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-    float fresnel = 0.02 + 0.98 * pow(clamp(1.0 - dot(h, view), 0.0, 1.0), 5.0);
+    float fresnel = 0.02 + 0.98 * fifth(clamp(1.0 - dot(h, view), 0.0, 1.0));
     // Capped well under half-float's 65504: past it the frame stores infinity, black once tone-mapped
     surface += min(sunHere * sunThrough * (d * g * fresnel * nl * oceanLook.z * water), vec3(2000.0));
     // The sky mirrored in the water
-    surface += skyHere / PI * (0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0)) * 0.5 * water;
+    surface += skyHere / PI * (0.02 + 0.98 * fifth(clamp(1.0 - nv, 0.0, 1.0))) * 0.5 * water;
   }
 
   if (borderLook.a > 0.0) {
@@ -419,7 +422,7 @@ void main() {
     switchedOn = 1.0 - smoothstep(centre - width, centre + width, mu);
   }
   if (switchedOn > 0.0) {
-    float city = pow(globeMap(skyMap, skyTiles, vec2(4.0, 2.0), p, dx, dy).r, lightsLook.y);
+    float city = pow(max(globeMap(skyMap, skyTiles, vec2(4.0, 2.0), p, dx, dy).r, 1e-6), lightsLook.y);
     float around = textureGrad(skyMap, p, dx * 9.0 + vec2(0.0015, 0.0), dy * 9.0 + vec2(0.0, 0.003)).r;
     // Bright cores burn towards white, the outskirts stay amber
     vec3 tone = mix(lightsColor, vec3(1.0, 0.9, 0.75), 0.6 * smoothstep(0.1, 0.9, city));
