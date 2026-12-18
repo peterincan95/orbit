@@ -3,7 +3,7 @@
 //
 // It shows while the pointer is in the top part of the screen (CONFIG.menu.
 // revealZone), or while something in it has keyboard focus. On a touch screen
-// a tap in that part shows it and a tap below hides it.
+// the toggle button in the top left shows and hides it.
 import { CONFIG } from "../config.js";
 
 export interface Menu {
@@ -13,11 +13,12 @@ export interface Menu {
   setLooks(looks: { id: string; name: string }[], chosen: string, choose: (id: string) => void): void;
 }
 
-export function createMenu(nav: HTMLElement): Menu {
+export function createMenu(nav: HTMLElement, toggle: HTMLElement): Menu {
   const groups = [...nav.querySelectorAll<HTMLElement>(".menu-group")];
   let started = false;
   let holding = false;
   let pointerNear = false;
+  let pinned = false;   // shown by the toggle
   let hideTimer = 0;
 
   const closers = new Map<HTMLElement, number>();
@@ -48,7 +49,11 @@ export function createMenu(nav: HTMLElement): Menu {
     const m = CONFIG.menu;
     nav.style.transitionDuration = `${shown ? m.fadeIn : m.fadeOut}s`;
     nav.classList.toggle("shown", shown);
-    if (!shown) open(null);
+    toggle.setAttribute("aria-expanded", String(shown));
+    if (!shown) {
+      open(null);
+      pinned = false;
+    }
   };
 
   const decide = () => {
@@ -56,7 +61,7 @@ export function createMenu(nav: HTMLElement): Menu {
     clearTimeout(hideTimer);
     // Focus counts only from the keyboard: a click leaves its button focused too
     const focused = document.activeElement;
-    const wanted = pointerNear || dragging || (!!focused && nav.contains(focused) && focused.matches(":focus-visible"));
+    const wanted = pinned || pointerNear || dragging || (!!focused && nav.contains(focused) && focused.matches(":focus-visible"));
     if (wanted) fadeTo(true);
     else hideTimer = window.setTimeout(() => fadeTo(false), CONFIG.menu.hideDelay * 1000);
   };
@@ -81,10 +86,12 @@ export function createMenu(nav: HTMLElement): Menu {
     pointerNear = false;
     decide();
   });
-  addEventListener("pointerdown", (e) => {
-    if (e.pointerType !== "touch" || nav.contains(e.target as Node)) return;
-    pointerNear = nearTop(e.clientY);
-    decide();
+  toggle.addEventListener("click", () => {
+    if (!started) return;
+    holding = false;
+    pinned = !nav.classList.contains("shown");
+    clearTimeout(hideTimer);
+    fadeTo(pinned);
   });
   // Dragging a slider keeps the menu, wherever the pointer goes meanwhile
   let dragging = false;
@@ -110,12 +117,13 @@ export function createMenu(nav: HTMLElement): Menu {
   });
   // A click anywhere else closes an open list
   addEventListener("click", (e) => {
-    if (!nav.contains(e.target as Node)) open(null);
+    if (!nav.contains(e.target as Node) && !toggle.contains(e.target as Node)) open(null);
   });
 
   return {
     start() {
       started = holding = true;
+      toggle.classList.add("shown");
       fadeTo(true);
       // It stays a while before it starts following the pointer
       setTimeout(() => {

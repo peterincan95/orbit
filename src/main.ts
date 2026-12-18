@@ -21,6 +21,7 @@ function applyStrings() {
   document.documentElement.style.setProperty("--horizon", String(CONFIG.horizon.position));
   canvas.setAttribute("aria-label", STRINGS.globeLabel);
   nav.setAttribute("aria-label", STRINGS.menu.label);
+  $("menu-toggle").setAttribute("aria-label", STRINGS.menu.label);
   $("restart").setAttribute("aria-label", STRINGS.restart);
   $("restart").title = STRINGS.restart;
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
@@ -31,7 +32,7 @@ function applyStrings() {
 
 function start() {
   const globe = createGlobe(canvas);
-  const menu = createMenu(nav);
+  const menu = createMenu(nav, $("menu-toggle"));
 
   // ---- Look: the film looks, each replacing every lens setting ----
   const films = CONFIG.film as unknown as Record<string, { name?: string }>;
@@ -136,6 +137,35 @@ function start() {
     return true;
   });
 
+  // ---- Settings: day of the year, moving the sun north and south. Eases a day at a time ----
+  const dayOfYear = $("day-of-year") as HTMLInputElement;
+  const dayValue = $("day-of-year-value");
+  let wantedDay: number | null = null;
+  let easedDay = 1;
+  const showDate = (day: number) => {
+    dayValue.textContent = onDay(globe.time, day).toLocaleDateString(STRINGS.settings.dateLocale, { day: "numeric", month: "short", timeZone: "UTC" });
+  };
+  const showDayOfYear = () => {
+    wantedDay = null;
+    easedDay = dayOf(globe.time);
+    dayOfYear.value = String(easedDay);
+    showDate(easedDay);
+  };
+  dayOfYear.addEventListener("input", () => {
+    wantedDay = Number(dayOfYear.value);
+    showDate(wantedDay);
+    globe.wake();
+  });
+  globe.animate((_seconds, dt) => {
+    if (wantedDay === null) return false;
+    const k = 1 - Math.exp(-dt / Math.max(0.01, CONFIG.sun.smoothing));
+    easedDay = Math.abs(wantedDay - easedDay) < 0.5 ? wantedDay : easedDay + (wantedDay - easedDay) * k;
+    const day = Math.round(easedDay);
+    if (day !== dayOf(globe.time)) globe.setTime(onDay(globe.time, day));
+    if (easedDay === wantedDay) wantedDay = null;
+    return true;
+  });
+
   // ---- Settings: orbit position. Moving it sends the orbit flying along its path there ----
   const orbitPosition = $("orbit-position") as HTMLInputElement;
   const orbitValue = $("orbit-position-value");
@@ -204,6 +234,7 @@ function start() {
       globe.setTime(onDay(globe.time, configDay));
     }
     showTimeOfDay();
+    showDayOfYear();
     if (CONFIG.weather.show !== configWeather) {
       configWeather = CONFIG.weather.show;
       showWeather(configWeather);
@@ -223,10 +254,11 @@ function start() {
 
   globe.setTime(onDay(new Date(CONFIG.sun.time), CONFIG.sun.dayOfYear));
   showTimeOfDay();
+  showDayOfYear();
   // A reload carries on from where the orbit was, without the title (kept for this tab only,
   // so a new visit starts from the beginning)
   const RESUME = "orbit.resume";
-  let resume: { position?: number; hour?: number } | null = null;
+  let resume: { position?: number; hour?: number; day?: number } | null = null;
   try {
     resume = JSON.parse(sessionStorage.getItem(RESUME) ?? "null");
   } catch {
@@ -237,7 +269,7 @@ function start() {
     if (restarting) return;
     const now = globe.controls.orbitNow();
     const time = globe.time;
-    if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, hour: time.getUTCHours() + time.getUTCMinutes() / 60 }));
+    if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, hour: time.getUTCHours() + time.getUTCMinutes() / 60, day: dayOf(time) }));
   };
 
   // ---- Restart: fades to black and loads again from the beginning, opening and all ----
@@ -246,10 +278,13 @@ function start() {
   const corners = [...document.querySelectorAll<HTMLElement>(".corner")];
   const startRestart = () => {
     let idle = 0;
+    // Touch screens have no pointer to move: there they stay
+    const touch = matchMedia("(hover: none)");
     const show = () => {
       if (restarting) return;
       for (const corner of corners) corner.classList.add("shown");
       clearTimeout(idle);
+      if (touch.matches) return;
       idle = window.setTimeout(() => {
         for (const corner of corners) if (!corner.matches(":hover")) corner.classList.remove("shown");
       }, CONFIG.restart.idle * 1000);
@@ -272,6 +307,10 @@ function start() {
   globe.load()
     .then(() => {
       // From the start (or where it was), whatever time loading took, for this window's shape
+      if (resume?.day != null) {
+        globe.setTime(onDay(globe.time, resume.day));
+        showDayOfYear();
+      }
       if (resume?.hour != null) {
         globe.setHour(resume.hour);
         showTimeOfDay();

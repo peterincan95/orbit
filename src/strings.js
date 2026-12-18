@@ -35,6 +35,8 @@ export const STRINGS = {
   settings: {
     timeOfDay: "Time of day",
     utc: "UTC",
+    dayOfYear: "Day of the year",
+    dateLocale: "en-GB",   // how the date reads: "10 Oct"
     orbitPosition: "Orbit position",
     compass: { north: "N", south: "S", east: "E", west: "W" },
   },

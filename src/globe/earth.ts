@@ -221,7 +221,8 @@ vec3 auroraAt(vec3 p) {
   float strength = (band * 0.3 + sheet) * rays * (0.25 + 0.75 * midnight) * dark;
   // Height: oxygen's green (557.7 nm) with a sharp lower edge, its red (630 nm) higher up
   float green = smoothstep(92.0, 110.0, h) * exp(-max(h - 112.0, 0.0) / 42.0);
-  float red = exp(-pow((h - 230.0) / 80.0, 2.0)) * (0.04 + band * 0.1);
+  float redAt = (h - 230.0) / 80.0;
+  float red = exp(-redAt * redAt) * (0.04 + band * 0.1);
   return (auroraGreen * green + auroraRed * red) * strength;
 }
 
@@ -309,7 +310,7 @@ void main() {
 
   // Above the air: only the aurora (it reaches higher than the air's top) and the sun
   if (airHalf <= 0.0 || along < 0.0) {
-    color = vec4(disc + aurora + auroraFar, 1.0);
+    color = vec4(min(disc + aurora + auroraFar, vec3(30000.0)), 1.0);
     return;
   }
 
@@ -320,12 +321,12 @@ void main() {
   air *= sunLight * airLook.x;
 
   if (!ground) {
-    color = vec4(air + aurora + auroraFar * through + disc * through, dot(through, vec3(1.0 / 3.0)));
+    color = vec4(min(air + aurora + auroraFar * through + disc * through, vec3(30000.0)), dot(through, vec3(1.0 / 3.0)));
     return;
   }
 
   // ---- Where on the maps ----
-  float cosLat = max(sqrt(1.0 - n.y * n.y), 1e-4);
+  float cosLat = max(sqrt(max(1.0 - n.y * n.y, 0.0)), 1e-4);
   vec3 east = vec3(n.z, 0.0, -n.x) / cosLat;
   vec3 north = cross(n, east);
   vec2 perEast = vec2(1.0 / (2.0 * PI * cosLat), -1.0 / PI);
@@ -348,7 +349,7 @@ void main() {
   vec3 land = photo * landTint * landLook.x;
   float grey = dot(land, vec3(0.2126, 0.7152, 0.0722));
   land = max(mix(vec3(grey), land, landLook.y), 0.0);
-  land = 0.18 * pow(land / 0.18, vec3(landLook.z));
+  land = 0.18 * pow(max(land, 0.0) / 0.18, vec3(landLook.z));
 
   float depth = 1.0 - seaTexel.r;
   vec3 sea = mix(shallowColor, deepColor, 1.0 - exp(-depth * 3.0 * oceanLook.x)) + photo * oceanLook.y;
@@ -379,20 +380,22 @@ void main() {
   vec3 surface = albedo / PI * (sunHere * lit * sunThrough + skyHere);
 
   // Sun glint: a GGX reflection, its roughness varied like wind on the water
+  // (pow bases kept at 0 or more: Apple GPUs return NaN, drawn black, for a base a hair below 0)
   if (water > 0.01 && mu > -0.1) {
     float wind = textureGrad(skyMap, p + vec2(0.37, 0.0), dx * 6.0, dy * 6.0).a;
     float alpha = clamp(oceanLook.w * (1.0 + (wind - 0.3) * 1.6 * glintVariation), 0.02, 1.0);
     vec3 h = normalize(view + sun);
-    float nh = max(dot(n, h), 0.0), nv = max(dot(n, view), 0.02), nl = max(mu, 0.0);
+    float nh = clamp(dot(n, h), 0.0, 1.0), nv = clamp(dot(n, view), 0.02, 1.0), nl = max(mu, 0.0);
     float a2 = alpha * alpha;
     float spread = nh * nh * (a2 - 1.0) + 1.0;
     float d = a2 / (PI * spread * spread);
     float k = alpha * 0.5;
     float g = 0.25 / ((nl * (1.0 - k) + k) * (nv * (1.0 - k) + k));
-    float fresnel = 0.02 + 0.98 * pow(1.0 - max(dot(h, view), 0.0), 5.0);
-    surface += sunHere * sunThrough * d * g * fresnel * nl * oceanLook.z * water;
+    float fresnel = 0.02 + 0.98 * pow(clamp(1.0 - dot(h, view), 0.0, 1.0), 5.0);
+    // Capped well under half-float's 65504: past it the frame stores infinity, black once tone-mapped
+    surface += min(sunHere * sunThrough * (d * g * fresnel * nl * oceanLook.z * water), vec3(2000.0));
     // The sky mirrored in the water
-    surface += skyHere / PI * (0.02 + 0.98 * pow(1.0 - nv, 5.0)) * 0.5 * water;
+    surface += skyHere / PI * (0.02 + 0.98 * pow(max(1.0 - nv, 0.0), 5.0)) * 0.5 * water;
   }
 
   if (borderLook.a > 0.0) {
@@ -492,7 +495,7 @@ void main() {
     }
   }
 
-  color = vec4(air + aurora + surface * through, 0.0);
+  color = vec4(min(air + aurora + surface * through, vec3(30000.0)), 0.0);
 }`;
 
 export class Earth {

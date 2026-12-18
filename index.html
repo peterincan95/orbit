@@ -9,6 +9,12 @@
   <body>
     <canvas id="globe" tabindex="-1" role="img"></canvas>
 
+    <!-- Touch screens: shows and hides the menu (there's no hover to reveal it) -->
+    <button type="button" class="menu-toggle film-ui" id="menu-toggle" aria-controls="menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <path d="M5 8h14M5 12h14M5 16h14" />
+      </svg>
+    </button>
     <nav class="menu film-ui" id="menu">
       <div class="menu-scrim" aria-hidden="true"></div>
       <div class="menu-group" data-group="layers">
@@ -29,6 +35,10 @@
           <li class="range">
             <label for="time-of-day"><span data-copy="settings.timeOfDay"></span><output id="time-of-day-value" for="time-of-day"></output></label>
             <input type="range" id="time-of-day" min="0" max="24" step="0.25" />
+          </li>
+          <li class="range">
+            <label for="day-of-year"><span data-copy="settings.dayOfYear"></span><output id="day-of-year-value" for="day-of-year"></output></label>
+            <input type="range" id="day-of-year" min="1" max="365" step="1" />
           </li>
           <li class="range">
             <label for="orbit-position"><span data-copy="settings.orbitPosition"></span><output id="orbit-position-value" for="orbit-position"></output></label>
