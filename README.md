@@ -39,6 +39,7 @@ npm run dev
 | `src/ui/film.ts` | The film look on the menu and title: tint, softness, fringes, glow, grain, scan lines, weave, flicker |
 | `src/globe/controls.ts` | Globe and horizon views, drag to spin, right-drag to turn the horizon, inertia, zoom limits, keyboard |
 | `src/globe/textures.ts` | Preview, base and detail texture loading |
+| `src/globe/tiles.ts` | Streaming map tiles: which the view needs, the cache, the page table |
 | `src/globe/raster.ts` | An animated data raster drawn inside the air |
 | `src/layers/weather.ts` | The weather layers (humidity, temperature, wind): loads the chosen one's frames, builds its colour table |
 | `src/shared/` | Colour ramps, copied from carto-dev-editor |
@@ -98,13 +99,17 @@ Also on the globe: `setHour(0–24)`, `setTime(date)`, `controls.setView(lon, la
 
 ## Textures
 
-`npm run textures` rebuilds `public/textures` from `Data/GlobeTextures` (about 2.5 minutes; needs Python with NumPy and Pillow). To redo only some sets: `node scripts/encode_textures.mjs sky sea`.
+`npm run textures` rebuilds `public/textures` from `Data/GlobeTextures` (a few minutes; needs Python with NumPy and Pillow). To redo only some sets: `node scripts/encode_textures.mjs sky sea`.
 
 | Set | Holds | Detail |
 |---|---|---|
-| `day` | Colour, and a water mask with rivers and lakes | 16k |
-| `relief` | Terrain slopes | 8k |
-| `sky` | City lights, clouds | 8k |
-| `sea` | Ocean depth | 4k |
+| `day` | Colour (alpha: the old water mask, unused) | 4k base |
+| `relief` | Terrain slopes from GEBCO 2026 | 4k base |
+| `sky` | City lights, clouds | 4k base, 8k tiles |
+| `sea` | Ocean depth from GEBCO 2026, water mask | 4k base |
 
-The page shows a 40 KB preview, then the 4k base (4.3 MB), then the detail tiles (22 MB, skipped on phones). They stay compressed in graphics memory: about 300 MB on desktop, 43 MB on phones.
+`npm run tiles` (`python -u scripts/prep_tiles.py`, about 2 minutes) builds `public/tiles`: colour, relief and ocean depth as streaming tiles, levels 3–6 (8k to 64k across; relief to level 6, about 0.6 km a pixel; colour and ocean depth to level 5). They're about 440 MB and not in git. `src/globe/tiles.ts` loads the tiles for the part of the globe in view, at about a map pixel per screen pixel, into a fixed cache (`CONFIG.performance.tileCache`) and fades each one in.
+
+GEBCO's slopes and depths are calibrated to the earlier bump map and Bathymetry.png (`scripts/gebco.py`, saved in `.cache/gebco_calibration.json`), so the look stays the same with more detail. The first run copies GEBCO's eight GeoTIFFs into one 7.5 GB file in `.cache`.
+
+The page shows a 40 KB preview, then the 4k bases, then the tiles for the view (skipped on phones).

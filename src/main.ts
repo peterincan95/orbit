@@ -203,7 +203,7 @@ function start() {
           "CONFIG.intro.fadeFromBlack", "CONFIG.intro.titleDelay", "CONFIG.intro.titleHold", "CONFIG.menu.revealZone",
           "CONFIG.horizon.position", "CONFIG.horizon.zoom", "CONFIG.horizon.curved",
           "CONFIG.sun.time", "CONFIG.sun.dayOfYear", "CONFIG.sun.visible", "CONFIG.sun.intensity",
-          "CONFIG.land.brightness", "CONFIG.land.relief",
+          "CONFIG.land.brightness", "CONFIG.land.relief", "CONFIG.performance.tileSharpness",
           "CONFIG.ocean.deepColor", "CONFIG.ocean.shallowColor", "CONFIG.ocean.glint", "CONFIG.ocean.roughness",
           "CONFIG.clouds.opacity", "CONFIG.clouds.coverage", "CONFIG.clouds.shadow",
           "CONFIG.night.lightsColor", "CONFIG.night.lightsBrightness", "CONFIG.night.ambient", "CONFIG.night.switchVariation",

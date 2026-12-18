@@ -24,7 +24,13 @@ uniform vec3 sunLight;
 uniform vec2 sunDisc;        // radius in radians, brightness
 
 uniform sampler2D dayMap, reliefMap, skyMap, seaMap, bordersMap, skyTable;
-uniform sampler2DArray dayTiles, reliefTiles, skyTiles;
+uniform sampler2DArray skyTiles;
+// Streamed tiles (tiles.ts): each set's tile cache; their page tables and fades
+// share tilePages. *Tiles = first level, last level, fade row, page table row
+uniform sampler2D tilePages;
+uniform sampler2DArray dayCache, reliefCache, seaCache;
+uniform vec4 dayTiles, reliefTiles, seaTiles;
+uniform float tileBias;
 uniform float detailFade, baseReady;
 
 uniform vec4 landLook;       // brightness, saturation, contrast, relief
@@ -71,6 +77,39 @@ vec4 globeMap(sampler2D base, sampler2DArray tiles, vec2 grid, vec2 p, vec2 dx, 
   vec2 cell = min(floor(g), grid - 1.0);
   vec2 inTile = ((g - cell) * 2016.0 + 16.0) / 2048.0;
   return mix(coarse, textureGrad(tiles, vec3(inTile, cell.y * grid.x + cell.x), gx, gy), share);
+}
+
+// A streamed tile: level's grid of 504 px tiles, each with a 4 px gutter
+vec4 tileSample(sampler2DArray cache, float slot, float level, vec2 p, vec2 dx, vec2 dy) {
+  vec2 grid = vec2(exp2(level + 1.0), exp2(level));
+  vec2 g = p * grid;
+  vec2 cell = min(floor(g), grid - 1.0);
+  vec2 inTile = ((g - cell) * 504.0 + 4.0) / 512.0;
+  vec2 s = grid * (504.0 / 512.0);
+  return textureGrad(cache, vec3(inTile, slot), dx * s, dy * s);
+}
+
+// The finest loaded tile for the detail this pixel needs (about a map pixel per
+// screen pixel), fading in from the coarser one; the base image where none is needed
+vec4 streamMap(vec4 base, sampler2DArray cache, vec4 levels, vec2 p, vec2 dx, vec2 dy) {
+  if (levels.y < levels.x) return base;
+  float a = length(dx * vec2(1008.0, 504.0)), b = length(dy * vec2(1008.0, 504.0));
+  float f0 = max(min(a, b), max(a, b) / 8.0);
+  float want = ceil(-log2(max(f0, 1e-9)) + tileBias);
+  if (want < levels.x) return base;
+  float level = min(want, levels.y);
+  vec2 q = vec2(fract(p.x), clamp(p.y, 0.0, 0.999999));
+  ivec2 cell = ivec2(q * vec2(exp2(level + 1.0), exp2(level)));
+  int top = int(levels.w + exp2(level) - exp2(levels.x));
+  vec4 e = floor(texelFetch(tilePages, ivec2(cell.x, top + cell.y), 0) * 255.0 + 0.5);
+  if (e.x >= 255.0) return base;
+  vec4 here = tileSample(cache, e.x, e.y, q, dx, dy);
+  float fade = texelFetch(tilePages, ivec2(int(e.x), int(levels.z)), 0).r;
+  if (fade < 1.0) {
+    vec4 before = e.z >= 255.0 ? base : tileSample(cache, e.z, e.w, q, dx, dy);
+    here = mix(before, here, fade);
+  }
+  return here;
 }
 
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
@@ -159,21 +198,23 @@ void main() {
   vec3 view = -rd;
 
   // ---- Land and sea ----
-  vec4 dayTexel = globeMap(dayMap, dayTiles, vec2(8.0, 4.0), p, dx, dy);
+  vec4 dayTexel = streamMap(textureGrad(dayMap, p, dx, dy), dayCache, dayTiles, p, dx, dy);
   vec3 photo = pow(dayTexel.rgb, vec3(2.2));
-  float water = dayTexel.a * baseReady;
+  // Ocean depth (r) and the water mask, rivers and lakes too (g)
+  vec4 seaTexel = streamMap(textureGrad(seaMap, p, dx, dy), seaCache, seaTiles, p, dx, dy);
+  float water = seaTexel.g * baseReady;
 
   vec3 land = photo * landTint * landLook.x;
   float grey = dot(land, vec3(0.2126, 0.7152, 0.0722));
   land = max(mix(vec3(grey), land, landLook.y), 0.0);
   land = 0.18 * pow(land / 0.18, vec3(landLook.z));
 
-  float depth = 1.0 - textureGrad(seaMap, p, dx, dy).r;
+  float depth = 1.0 - seaTexel.r;
   vec3 sea = mix(shallowColor, deepColor, 1.0 - exp(-depth * 3.0 * oceanLook.x)) + photo * oceanLook.y;
   vec3 albedo = min(mix(land, sea, water), vec3(1.0));
 
-  vec4 reliefTexel = globeMap(reliefMap, reliefTiles, vec2(4.0, 2.0), p, dx, dy);
-  vec2 tilt = vec2(slope(reliefTexel.r), slope(reliefTexel.a)) * landLook.w * (1.0 - water);
+  vec4 reliefTexel = streamMap(textureGrad(reliefMap, p, dx, dy), reliefCache, reliefTiles, p, dx, dy);
+  vec2 tilt = vec2(slope(reliefTexel.r), slope(reliefTexel.g)) * landLook.w * (1.0 - water);
   vec3 normal = normalize(n - east * tilt.x - north * tilt.y);
 
   // ---- Clouds: where the ray meets their layer, and their shadow below ----
@@ -287,6 +328,8 @@ export class Earth {
     this.pass = new Pass(FRAGMENT, {
       ...atmosphere.uniforms,
       ...textures.uniforms,
+      ...textures.streamUniforms,
+      tileBias: { value: 0 },
       eye: { value: new Vector3() }, eyeRight: { value: new Vector3() }, eyeUp: { value: new Vector3() },
       eyeForward: { value: new Vector3() }, eyeShift: { value: new Vector2() },
       sun: { value: new Vector3(1, 0, 0) }, sunLight: { value: new Vector3() }, sunDisc: { value: new Vector2() },
@@ -307,6 +350,7 @@ export class Earth {
   refresh() {
     const { land, ocean, clouds, night, sun, atmosphere, borders, performance } = CONFIG;
     const u = this.pass.uniforms;
+    u.tileBias.value = performance.tileSharpness;
     const light = new Color(sun.color);
     u.sunLight.value.set(light.r, light.g, light.b).multiplyScalar(sun.intensity);
     u.sunDisc.value.set(sun.discSize, sun.visible ? sun.discBrightness / 10 : 0);

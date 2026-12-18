@@ -7,7 +7,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "textures": "python -P -u scripts/prep_textures.py && node scripts/encode_textures.mjs"
+    "textures": "python -P -u scripts/prep_textures.py && node scripts/encode_textures.mjs",
+    "tiles": "python -P -u scripts/prep_tiles.py"
   },
   "dependencies": {
     "three": "^0.187.0"

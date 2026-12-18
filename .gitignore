@@ -8,3 +8,6 @@ dist/
 .DS_Store
 __pycache__/
 blender/textures/
+
+# Streaming tiles (scripts/prep_tiles.py), about 440 MB
+/public/tiles/

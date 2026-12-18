@@ -141,6 +141,10 @@ export function createGlobe(canvas: HTMLCanvasElement) {
 
     const moving = controls.update(dt, calm.matches);
     let animating = false;
+    // Map tiles for what's in view now
+    const pe = controls.camera.projectionMatrix.elements;
+    controls.camera.updateMatrixWorld();
+    if (textures.stream(controls.camera, canvas.width, canvas.height, { x: -pe[8], y: -pe[9] }, now)) animating = true;
     for (const layer of layers) if (layer.update?.(seconds, dt)) animating = true;
     for (const step of animations) if (step(seconds, dt)) animating = true;
     if (textures.detailReady && textures.uniforms.detailFade.value < 1) {
@@ -221,6 +225,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     stats: () => ({
       ...stats, width: canvas.width, height: canvas.height, scale,
       textureMB: (textures.memory + raster.bytes) / 1048576, detail: textures.detailReady,
+      tiles: Object.fromEntries(textures.streams.map((set) => [set.name, set.count])),
     }),
     /** GPU time of one frame in ms, waiting for it to finish. Blocks the page: for tuning only. */
     measure(frames = 20, withBlur = false) {

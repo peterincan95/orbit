@@ -1,18 +1,21 @@
 // Loads the globe's textures in three steps: a small preview, the 4k base
-// images, then (on desktop) the detail tiles as layers of array textures.
-// Everything but the preview stays compressed in graphics memory.
+// images, then (on desktop) the detail: city lights and clouds as layers of array
+// textures, and colour, relief and ocean depth as tiles streamed for the view
+// (tiles.ts). Base images and the light and cloud tiles stay compressed in
+// graphics memory.
 import {
   ClampToEdgeWrapping, DataArrayTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace,
   RedFormat, RepeatWrapping, RGBA_BPTC_Format, RGBA_ETC2_EAC_Format, RGBA_S3TC_DXT5_Format, Texture, TextureLoader,
-  type CompressedTexture, type WebGLRenderer,
+  type CompressedTexture, type PerspectiveCamera, type WebGLRenderer,
 } from "three";
 import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
 import { CONFIG } from "../config.js";
+import { TilePages, TileSet, tilesInView } from "./tiles";
 
 const PATH = "textures/";
 const TILE = 2048;
 const LEVELS = 5;   // coarser levels come from the base images
-const DETAIL = { day: 32, relief: 8, sky: 8 } as const;
+const DETAIL = { sky: 8 } as const;
 type Detail = keyof typeof DETAIL;
 
 const pixel = (r: number, g: number, b: number, a: number) => {
@@ -28,8 +31,6 @@ export class GlobeTextures {
     skyMap: { value: pixel(0, 0, 0, 0) as Texture },
     seaMap: { value: pixel(60, 60, 60, 255) as Texture },
     bordersMap: { value: pixel(0, 0, 0, 255) as Texture },
-    dayTiles: { value: new DataArrayTexture() },
-    reliefTiles: { value: new DataArrayTexture() },
     skyTiles: { value: new DataArrayTexture() },
     /** 0–1, how far the detail tiles have faded in */
     detailFade: { value: 0 },
@@ -38,6 +39,11 @@ export class GlobeTextures {
   };
   detailReady = false;
   memory = 0;   // bytes of graphics memory
+  /** Streamed for the view: colour, relief, and ocean depth with the water mask */
+  readonly streams: TileSet[];
+  private pages = new TilePages();
+  readonly streamUniforms: Record<string, { value: unknown }> = {};
+  private lastScan = 0;
   private loader = new KTX2Loader();
   private handles: WebGLTexture[] = [];
   private bordersRequested = false;
@@ -45,6 +51,32 @@ export class GlobeTextures {
 
   constructor(private renderer: WebGLRenderer, private wake: () => void) {
     this.loader.detectSupport(renderer);   // three.js bundles the decoder itself
+    const slots = CONFIG.performance.tileCache;
+    this.streams = [
+      new TileSet(renderer, "day", "rgba", slots, wake),
+      new TileSet(renderer, "relief", "rg", slots, wake),
+      new TileSet(renderer, "sea", "rg", slots, wake),
+    ];
+    this.streamUniforms.tilePages = { value: this.pages.texture };
+    for (const set of this.streams) {
+      this.streamUniforms[`${set.name}Cache`] = { value: set.cache };
+      // first and last level, then its fade row and page table row: none until loaded
+      this.streamUniforms[`${set.name}Tiles`] = { value: [3, 2, 0, 0] };
+    }
+  }
+
+  /** Asks for the tiles the view needs and takes in what has arrived. Returns whether
+   * it wants another frame. */
+  stream(camera: PerspectiveCamera, width: number, height: number, shift: { x: number; y: number }, now: number) {
+    if (!this.streams.some((set) => set.ready)) return false;
+    if (now - this.lastScan > 150) {
+      this.lastScan = now;
+      const wanted = tilesInView(camera, width, height, shift, CONFIG.performance.tileSharpness);
+      for (const set of this.streams) if (set.ready) set.request(wanted);
+    }
+    let busy = false;
+    for (const set of this.streams) busy = set.update(now) || busy;
+    return busy;
   }
 
   async load() {
@@ -65,7 +97,23 @@ export class GlobeTextures {
     this.uniforms.seaMap.value = sea;
     this.uniforms.baseReady.value = 1;
     this.wake();
-    if (this.wantsDetail()) await this.loadDetail();
+    if (this.wantsDetail()) {
+      await Promise.all(this.streams.map(async (set) => {
+        try {
+          await set.load("tiles/");
+          this.memory += set.memory;
+        } catch {
+          // No tiles built: the base images serve
+        }
+      }));
+      this.pages.layout(this.streams);
+      this.streamUniforms.tilePages.value = this.pages.texture;
+      for (const set of this.streams) {
+        if (set.ready) this.streamUniforms[`${set.name}Tiles`].value = [set.first, set.last, set.fadeRow, set.pageRow];
+      }
+      this.wake();
+      await this.loadDetail();
+    }
   }
 
   private wantsDetail() {
@@ -170,6 +218,8 @@ export class GlobeTextures {
     this.disposed = true;
     const gl = this.renderer.getContext();
     for (const handle of this.handles) gl.deleteTexture(handle);
+    for (const set of this.streams) set.dispose();
+    this.pages.texture.dispose();
     for (const uniform of Object.values(this.uniforms)) if (uniform.value instanceof Texture) uniform.value.dispose();
     this.loader.dispose();
   }

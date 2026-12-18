@@ -433,7 +433,9 @@ export const CONFIG = {
     idleFps: 30, // frames per second while only the clouds move
     atmosphereSteps: 12, // 4–32
     motionBlurSteps: 8, // 4–24
-    detailTextures: true, // load the 16k tiles
+    detailTextures: true, // load the detail: streamed map tiles, and 8k lights and clouds
+    tileCache: 64, // 16–254, tiles kept in graphics memory per map (colour 1.4 MB each, relief and sea 0.7 MB)
+    tileSharpness: 0, // -2–1, the detail asked of the tiles: 0 = about a map pixel per screen pixel, lower loads less
     anisotropy: 8, // 1–16, sharpness at the globe's edge
   },
 };

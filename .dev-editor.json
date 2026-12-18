@@ -8,6 +8,9 @@
       "CONFIG.film.nasaTv.tracking",
       "CONFIG.film.vhs.tracking",
       "CONFIG.lens.saturation",
+      "CONFIG.menu.fadeIn",
+      "CONFIG.menu.fadeOut",
+      "CONFIG.menu.hideDelay",
       "CONFIG.performance.anisotropy"
     ],
     "hidden": []
