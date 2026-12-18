@@ -22,10 +22,12 @@ uniform sampler2D source;`;
 // movement, so no velocity buffer is needed.
 const MOTION = /* glsl */ `${HEAD}
 uniform vec3 eye, eyeRight, eyeUp, eyeForward;
+uniform vec2 eyeShift;
 uniform mat4 earlier;        // view-projection when the shutter opened
 uniform float longest, aspect;
 void main() {
-  vec3 rd = normalize(eyeForward + (uv.x * 2.0 - 1.0) * eyeRight + (uv.y * 2.0 - 1.0) * eyeUp);
+  vec2 screen = uv * 2.0 - 1.0 - eyeShift;
+  vec3 rd = normalize(eyeForward + screen.x * eyeRight + screen.y * eyeUp);
   float along = -dot(eye, rd);
   vec3 nearest = eye + rd * along;
   float off2 = dot(nearest, nearest);
@@ -144,7 +146,7 @@ export class Lens {
   private levels = Array.from({ length: BLOOM_LEVELS }, () => hdr());
   private motion = new Pass(MOTION, {
     source: { value: null }, eye: { value: new Vector3() }, eyeRight: { value: new Vector3() }, eyeUp: { value: new Vector3() },
-    eyeForward: { value: new Vector3() }, earlier: { value: new Matrix4() }, longest: { value: 0 }, aspect: { value: 1 },
+    eyeForward: { value: new Vector3() }, eyeShift: { value: new Vector2() }, earlier: { value: new Matrix4() }, longest: { value: 0 }, aspect: { value: 1 },
   });
   private first = new Pass(DOWN, { source: { value: null }, texel: { value: new Vector2() }, threshold: { value: 1 } }, { defines: { FIRST: "" } });
   private down = new Pass(DOWN, { source: { value: null }, texel: { value: new Vector2() }, threshold: { value: 0 } });
@@ -202,6 +204,7 @@ export class Lens {
       u.eyeRight.value.setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(t * camera.aspect);
       u.eyeUp.value.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(t);
       u.eyeForward.value.setFromMatrixColumn(camera.matrixWorld, 2).negate();
+      u.eyeShift.value.set(-camera.projectionMatrix.elements[8], -camera.projectionMatrix.elements[9]);
       u.earlier.value.multiplyMatrices(earlier.projectionMatrix, earlier.matrixWorldInverse);
       this.motion.render(renderer, this.blurred);
       image = this.blurred.texture;

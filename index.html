@@ -9,6 +9,11 @@
   <body>
     <canvas id="globe" tabindex="0" role="img"></canvas>
     <p id="notice" class="notice" role="status" hidden></p>
+    <div class="playback" id="playback" hidden>
+      <button type="button" id="play" class="play"><span class="play-icon" aria-hidden="true"></span></button>
+      <output id="data-time"></output>
+      <span class="source" data-copy="humidity.source"></span>
+    </div>
     <form class="sun" id="sun-control">
       <label for="sun" data-copy="sun.label"></label>
       <input id="sun" type="range" min="0" max="24" step="0.05" />

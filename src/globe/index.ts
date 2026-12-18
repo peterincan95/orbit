@@ -9,6 +9,7 @@ import { GlobeControls } from "./controls";
 import { Earth } from "./earth";
 import { sunDirection, toWorld } from "./geo";
 import { Lens } from "./lens";
+import { AirRaster } from "./raster";
 import { Stars } from "./stars";
 import { GlobeTextures } from "./textures";
 
@@ -29,7 +30,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
 
   const atmosphere = new Atmosphere();
   const textures = new GlobeTextures(renderer, wake);
-  const earth = new Earth(atmosphere, textures);
+  const raster = new AirRaster();
+  const earth = new Earth(atmosphere, textures, raster);
   const stars = new Stars();
   const lens = new Lens();
   const controls = new GlobeControls(canvas, wake);
@@ -43,6 +45,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   occluder.renderOrder = -1;
   foreground.add(occluder);
   const layers = new Set<GlobeLayer>();
+  const animations = new Set<(seconds: number, dt: number) => boolean | void>();
 
   const time = new Date(CONFIG.sun.time);
   const sun = new Vector3();
@@ -138,6 +141,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     const moving = controls.update(dt);
     let animating = false;
     for (const layer of layers) if (layer.update?.(seconds, dt)) animating = true;
+    for (const step of animations) if (step(seconds, dt)) animating = true;
     if (textures.detailReady && textures.uniforms.detailFade.value < 1) {
       textures.uniforms.detailFade.value = Math.min(1, textures.uniforms.detailFade.value + dt / 0.6);
       animating = true;
@@ -200,12 +204,20 @@ export function createGlobe(canvas: HTMLCanvasElement) {
         wake();
       };
     },
+    /** The data raster drawn inside the atmosphere: setData, setLook, setTime. */
+    raster,
+    /** Runs before each frame. Return true to keep the globe drawing. */
+    animate(step: (seconds: number, dt: number) => boolean | void) {
+      animations.add(step);
+      wake();
+      return () => animations.delete(step);
+    },
     refresh,
     wake,
     load: () => textures.load(),
     stats: () => ({
       ...stats, width: canvas.width, height: canvas.height, scale,
-      textureMB: textures.memory / 1048576, detail: textures.detailReady,
+      textureMB: (textures.memory + raster.bytes) / 1048576, detail: textures.detailReady,
     }),
     /** GPU time of one frame in ms, waiting for it to finish. Blocks the page: for tuning only. */
     measure(frames = 20, withBlur = false) {

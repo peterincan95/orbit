@@ -9,6 +9,8 @@ export const CONFIG = {
     fieldOfView: 28, // degrees, 8–60, lower is flatter
     margin: 0.16, // 0–0.6, empty space around the globe at the lowest zoom
     maxLatitude: 85, // degrees, 0–89, how near a pole the view can go
+    panX: 0, // -1 to 1, start view: globe moved right, as a share of half the screen
+    panY: 0, // -1 to 1, start view: globe moved up
   },
 
   controls: {
@@ -16,13 +18,14 @@ export const CONFIG = {
     inertia: 0.9, // seconds, 0–4, how long a released spin coasts
     maxSpin: 160, // degrees per second, 30–360, fastest a release can throw it
     zoomSpeed: 1, // 0–3
+    panReach: 0.85, // 0–1.5, how far the globe can be panned, as a share of half the screen at the lowest zoom (less as you zoom in)
     zoomSmoothing: 0.14, // seconds, 0–0.6
     autoRotate: 0, // degrees per second, -10 to 10
   },
 
   sun: {
     time: "2026-06-21T19:20:00Z", // UTC
-    intensity: 13, // 0–40
+    intensity: 15.6, // 0–40
     color: "#fff4e6",
     twilightSoftness: 0.03, // 0–0.2, width of the day and night edge
     discSize: 0.011, // radians, 0–0.05, the real sun is 0.0047
@@ -34,7 +37,7 @@ export const CONFIG = {
     saturation: 1.05, // 0–2
     contrast: 1.05, // 0.5–2
     tint: "#ffffff",
-    relief: 1.4, // 0–5, strength of terrain shading
+    relief: 1.9, // 0–5, strength of terrain shading
   },
 
   ocean: {
@@ -42,13 +45,13 @@ export const CONFIG = {
     shallowColor: "#0f4a66",
     depthContrast: 1.4, // 0.2–4, how quickly shallow turns to deep
     imagery: 0.8, // 0–2, how much of the satellite colour shows
-    glint: 2.2, // 0–4, brightness of the sun's reflection
-    roughness: 0.17, // 0.05–0.8, higher spreads the reflection
+    glint: 1.34, // 0–4, brightness of the sun's reflection
+    roughness: 0.136, // 0.05–0.8, higher spreads the reflection
     roughnessVariation: 0.35, // 0–1, streaks in the reflection
   },
 
   clouds: {
-    opacity: 0.95, // 0–1
+    opacity: 0,    // 0–1
     coverage: 0.16, // 0–0.6, higher thins the clouds out
     softness: 0.84, // 0.1–1
     brightness: 0.9, // 0–2
@@ -71,7 +74,7 @@ export const CONFIG = {
 
   atmosphere: {
     density: 1, // 0–4, 1 = real
-    thickness: 1.5, // 0.5–4, 1 = real
+    thickness: 2.74, // 0.5–4, 1 = real
     brightness: 1.25, // 0–3
     haze: 1, // 0–6, dust and moisture, 1 = real
     hazeFocus: 0.78, // 0–0.95, how tightly haze glows around the sun
@@ -81,14 +84,36 @@ export const CONFIG = {
     ozone: 1, // 0–4, deepens the blue at twilight
   },
 
+  // Data
+  humidity: {
+    visible: true,
+    colormap: "cmocean/matter",
+    reverseColormap: true,
+    rampMin: 0,  // kg/m², 0–80
+    rampMax: 80, // kg/m², 0–80
+    scale: "sqrt",
+    curve: [[0, 0], [0.2009, 0.3767], [0.7704, 0.7358], [1, 1]], // the custom scale's curve
+    opacity: 0.75, // 0–1
+    transparentBelow: 0.3, // 0–1, place on the ramp where it fades out
+    opaqueAbove: 0.9, // 0–1, place on the ramp where it's fully shown
+    height: 0.004, // Earth radii, 0–0.02
+    glow: 0.41, // 0–1, light of its own on the night side
+  },
+
+  playback: {
+    playing: true,
+    speed: 12.25, // model hours per second, 0.25–24
+    sunFollowsData: false, // move the sun with the data's time
+  },
+
   borders: {
-    visible: false,
+    visible: true,
     color: "#ffffff",
     opacity: 0.35, // 0–1
   },
 
   stars: {
-    brightness: 1.3, // 0–3
+    brightness: 0,   // 0–3
     count: 2600, // 0–8000
     size: 1.5, // px, 0.5–5
   },
@@ -101,7 +126,7 @@ export const CONFIG = {
     bloom: 0.16, // 0–1
     bloomThreshold: 0.9, // 0–4
     bloomSpread: 0.75, // 0–1
-    chromaticAberration: 0.0022, // 0–0.02, share of the screen
+    chromaticAberration: 0.00805, // 0–0.02, share of the screen
     vignette: 0.35, // 0–1
     vignetteSoftness: 0.65, // 0.1–1
     grain: 0.018, // 0–0.15

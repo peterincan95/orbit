@@ -7,6 +7,7 @@ import { CONFIG } from "../config.js";
 import { ATMOSPHERE_GLSL, INTEGRATE_GLSL, SUNLIGHT_GLSL, type Atmosphere } from "./atmosphere";
 import { DEG } from "./geo";
 import { Pass } from "./pass";
+import type { AirRaster } from "./raster";
 import type { GlobeTextures } from "./textures";
 
 const FRAGMENT = /* glsl */ `
@@ -17,6 +18,7 @@ in vec2 uv;
 out vec4 color;
 
 uniform vec3 eye, eyeRight, eyeUp, eyeForward;   // right and up reach the screen's edges
+uniform vec2 eyeShift;       // lens shift, as a share of half the screen
 uniform vec3 sun;
 uniform vec3 sunLight;
 uniform vec2 sunDisc;        // radius in radians, brightness
@@ -37,6 +39,14 @@ uniform vec4 lightsLook;     // brightness, core, glow, blocked by cloud
 uniform vec3 lightsColor, nightAmbient;
 uniform vec2 airLook;        // brightness, sky light
 uniform vec4 borderLook;     // rgb, opacity
+
+// A data raster inside the air (see raster.ts): two frames blended, then a
+// colour and opacity from a lookup table
+uniform sampler2DArray rasterFrames;
+uniform sampler2D rasterLook;  // 256 × 1: colour and opacity by value
+uniform vec3 rasterFrame;      // layer, next layer, blend
+uniform vec4 rasterShape;      // height, glow, on, unused
+uniform vec4 rasterGrid;       // u scale, u offset, v scale, v offset
 ${ATMOSPHERE_GLSL}
 ${SUNLIGHT_GLSL}
 ${INTEGRATE_GLSL}
@@ -78,7 +88,8 @@ float slope(float v) {   // square-root companded in the prep
 }
 
 void main() {
-  vec3 rd = normalize(eyeForward + (uv.x * 2.0 - 1.0) * eyeRight + (uv.y * 2.0 - 1.0) * eyeUp);
+  vec2 screen = uv * 2.0 - 1.0 - eyeShift;
+  vec3 rd = normalize(eyeForward + screen.x * eyeRight + screen.y * eyeUp);
   float along = -dot(eye, rd);
   vec3 nearest = eye + rd * along;          // the ray's closest point to the centre
   float off2 = dot(nearest, nearest);
@@ -212,6 +223,23 @@ void main() {
     surface = mix(surface, bright, hides);
   }
 
+  // ---- Data in the air, above the clouds ----
+  if (rasterShape.z > 0.0) {
+    float layerR = 1.0 + rasterShape.x;
+    vec3 at = (eye + rd * (along - sqrt(layerR * layerR - off2))) / layerR;
+    vec2 q = mapUv(at);
+    vec2 cell = vec2(q.x * rasterGrid.x + rasterGrid.y, q.y * rasterGrid.z + rasterGrid.w);
+    float value = mix(texture(rasterFrames, vec3(cell, rasterFrame.x)).r,
+                      texture(rasterFrames, vec3(cell, rasterFrame.y)).r, rasterFrame.z);
+    vec4 look = texture(rasterLook, vec2(value * 255.0 / 256.0 + 0.5 / 256.0, 0.5));
+    if (look.a > 0.001) {
+      float rmu = dot(at, sun);
+      vec3 rSun = sunlightAt(layerR, rmu) * sunLight * max((rmu + 0.1) / 1.1, 0.0);
+      vec3 lit = look.rgb / PI * (rSun + skyHere) + look.rgb * rasterShape.y;
+      surface = mix(surface, lit, look.a * rasterShape.z);
+    }
+  }
+
   color = vec4(air + surface * through, 0.0);
 }`;
 
@@ -220,12 +248,12 @@ export class Earth {
   private steps = 0;
   private clock = 0;
 
-  constructor(atmosphere: Atmosphere, private textures: GlobeTextures) {
+  constructor(atmosphere: Atmosphere, private textures: GlobeTextures, raster: AirRaster) {
     this.pass = new Pass(FRAGMENT, {
       ...atmosphere.uniforms,
       ...textures.uniforms,
       eye: { value: new Vector3() }, eyeRight: { value: new Vector3() }, eyeUp: { value: new Vector3() },
-      eyeForward: { value: new Vector3() },
+      eyeForward: { value: new Vector3() }, eyeShift: { value: new Vector2() },
       sun: { value: new Vector3(1, 0, 0) }, sunLight: { value: new Vector3() }, sunDisc: { value: new Vector2() },
       landLook: { value: [1, 1, 1, 1] }, landTint: { value: new Color() },
       deepColor: { value: new Color() }, shallowColor: { value: new Color() },
@@ -233,6 +261,7 @@ export class Earth {
       cloudLook: { value: [1, 0, 1, 1] }, cloudShape: { value: [0, 0, 0, 0] }, cloudColor: { value: new Color() },
       lightsLook: { value: [1, 1, 1, 1] }, lightsColor: { value: new Color() }, nightAmbient: { value: new Vector3() },
       airLook: { value: new Vector2() }, borderLook: { value: [1, 1, 1, 0] },
+      ...raster.uniforms,
     }, {
       transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: SrcAlphaFactor,
     });
@@ -272,6 +301,8 @@ export class Earth {
 
   update(camera: PerspectiveCamera, sun: Vector3, dt: number) {
     const u = this.pass.uniforms;
+    const e = camera.projectionMatrix.elements;
+    u.eyeShift.value.set(-e[8], -e[9]);
     const t = Math.tan((camera.fov * DEG) / 2);
     u.eye.value.copy(camera.position);
     u.eyeRight.value.setFromMatrixColumn(camera.matrixWorld, 0).multiplyScalar(t * camera.aspect);

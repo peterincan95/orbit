@@ -6,6 +6,17 @@ export const STRINGS = {
   noWebGL: "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor.",
   loadError: "Lorem ipsum dolor sit amet, consectetur adipiscing elit.",
 
+  humidity: {
+    label: "Humidity",
+    source: "NASA GEOS-FP",
+  },
+
+  playback: {
+    play: "Play",
+    pause: "Pause",
+    time: "{date}, {time} UTC",
+  },
+
   sun: {
     label: "Sun position",
     time: "{time} UTC",

@@ -1,0 +1,10 @@
+{
+  "settings": {
+    "added": [
+      "CONFIG.borders.color",
+      "CONFIG.lens.saturation",
+      "CONFIG.performance.anisotropy"
+    ],
+    "hidden": []
+  }
+}

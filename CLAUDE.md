@@ -8,5 +8,7 @@ Template for cinematic globes, meant to be copied into new projects. README.md h
 - The globe is drawn by one full-screen shader (ray against sphere), not a mesh. Data layers go in a second scene over an invisible depth sphere.
 - Textures sample with explicit gradients (`textureGrad`), which avoids a seam at the date line. Keep that when adding maps.
 - It must stay smooth on Intel integrated graphics at 1080p. Check with `__globe.measure()` on the dev server; times vary a lot with the GPU's clock, so take medians.
+- Data that should look like part of the air goes through `globe.raster` (drawn in the earth shader, above the clouds). Its look is a 256-entry table built in JS from the layer's ramp, so Symbology edits need no shader changes. Other data goes in `addLayer`.
+- Humidity (GEOS-FP TQV, 10–16 Dec 2026) is Claude's pick of variable for Peter's "hourly humidity"; RH would need T and pressure too. `public/data/humidity` is built by `scripts/prep_humidity.py`.
 - `Data/` and `Inspo/` are not in git.
 - Commit only when asked. Nothing is published.

@@ -1,6 +1,10 @@
 // Camera: orbits the globe with north up. Drag spins it, a release coasts,
 // wheel or pinch zooms between "whole globe with a margin" and "globe just
-// covers the screen". Both limits follow the window's shape.
+// covers the screen". Both limits follow the window's shape. Right-drag (or
+// two fingers) pans: it slides the picture, like shifting a camera's lens, so
+// the globe can sit off-centre. The pan is kept through zooming: zooming in
+// draws it smaller, in step, so at full zoom the globe still covers the
+// screen, and zooming out brings it back.
 import { PerspectiveCamera } from "three";
 import { CONFIG } from "../config.js";
 import { DEG, toWorld } from "./geo";
@@ -16,10 +20,19 @@ export class GlobeControls {
   /** Degrees per second, as seen on screen: used by the motion blur too. */
   velocity = { lat: 0, lon: 0, distance: 0 };
   dragging = false;
+  /** The pan as set, at the lowest zoom: a share of half the screen (x right, y up) */
+  pan = { x: CONFIG.view.panX, y: CONFIG.view.panY };
+  /** The pan as drawn at this zoom */
+  get shift() {
+    const k = Math.max(0, 1 - this.zoom);
+    return { x: this.pan.x * k, y: this.pan.y * k };
+  }
+  private panning = false;
   private targetZoom = this.zoom;
   private spin = { lat: 0, lon: 0 };
   private pending = { lat: 0, lon: 0 };
   private pointers = new Map<number, { x: number; y: number }>();
+  private width = 1;
   private pinch = 0;
   private height = 1;
   private abort = new AbortController();
@@ -33,9 +46,11 @@ export class GlobeControls {
     on("pointercancel", (e) => this.up(e));
     on("wheel", (e) => this.wheel(e), { passive: false });
     on("keydown", (e) => this.key(e));
+    on("contextmenu", (e) => e.preventDefault());
   }
 
   resize(width: number, height: number) {
+    this.width = width;
     this.height = height;
     this.camera.aspect = width / height;
     this.update(0);
@@ -49,7 +64,9 @@ export class GlobeControls {
     return [at(t * Math.min(1, a) * (1 - CONFIG.view.margin)), at(t * Math.hypot(1, a) * 1.015)];
   }
 
-  setView(lon: number, lat: number, zoom: number) {
+  setView(lon: number, lat: number, zoom: number, panX = this.pan.x, panY = this.pan.y) {
+    this.pan.x = panX;
+    this.pan.y = panY;
     this.lon = lon;
     this.lat = lat;
     this.zoom = this.targetZoom = clamp(zoom, 0, 1);
@@ -93,6 +110,9 @@ export class GlobeControls {
     if (Math.abs(this.targetZoom - this.zoom) < 0.0005) this.zoom = this.targetZoom;
     const [far, near] = this.limits();
     this.distance = 1 + (far - 1) * Math.pow((near - 1) / (far - 1), this.zoom);
+    const reach = CONFIG.controls.panReach;
+    this.pan.x = clamp(this.pan.x, -reach, reach);
+    this.pan.y = clamp(this.pan.y, -reach, reach);
 
     if (dt > 0) {
       this.velocity.lat = (this.lat - before.lat) / dt;
@@ -102,7 +122,7 @@ export class GlobeControls {
     this.lon = ((this.lon + 540) % 360) - 180;
 
     this.place(this.camera, this.lon, this.lat, this.distance);
-    return this.dragging || this.spin.lon !== 0 || this.spin.lat !== 0
+    return this.dragging || this.panning || this.spin.lon !== 0 || this.spin.lat !== 0
       || this.zoom !== this.targetZoom || CONFIG.controls.autoRotate !== 0;
   }
 
@@ -116,6 +136,11 @@ export class GlobeControls {
     camera.lookAt(0, 0, 0);
     camera.updateMatrixWorld();
     camera.updateProjectionMatrix();
+    // Lens shift: the picture moves, the view direction doesn't
+    const shift = this.shift;
+    camera.projectionMatrix.elements[8] = -shift.x;
+    camera.projectionMatrix.elements[9] = -shift.y;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
 
   private degreesPerPixel() {
@@ -123,9 +148,24 @@ export class GlobeControls {
     return (radians / DEG) * CONFIG.controls.spinSpeed;
   }
 
+  private capture(e: PointerEvent) {
+    try {
+      this.element.setPointerCapture(e.pointerId);
+    } catch {
+      // A pointer that's already gone: nothing to capture
+    }
+  }
+
   private down(e: PointerEvent) {
+    if (e.button === 2 || (e.button === 0 && e.shiftKey)) {
+      this.capture(e);
+      this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      this.panning = true;
+      this.element.classList.add("panning");
+      return;
+    }
     if (e.button !== 0) return;
-    this.element.setPointerCapture(e.pointerId);
+    this.capture(e);
     this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     this.pinch = this.spread();
     this.spin.lat = this.spin.lon = 0;
@@ -137,12 +177,21 @@ export class GlobeControls {
   private move(e: PointerEvent) {
     const last = this.pointers.get(e.pointerId);
     if (!last) return;
-    const k = this.degreesPerPixel() / this.pointers.size;
-    // Nearer the poles a pixel covers more degrees of longitude
-    this.pending.lon -= ((e.clientX - last.x) * k) / Math.max(0.25, Math.cos(this.lat * DEG));
-    this.pending.lat += (e.clientY - last.y) * k;
+    const dx = e.clientX - last.x, dy = e.clientY - last.y;
     last.x = e.clientX;
     last.y = e.clientY;
+    if (this.panning || this.pointers.size === 2) {
+      // Two fingers move half as far each as their midpoint does
+      // The globe follows the pointer at any zoom; near full zoom it barely moves
+      const share = (this.panning ? 1 : 0.5) / Math.max(0.15, 1 - this.zoom);
+      this.pan.x += (dx * 2 * share) / this.width;
+      this.pan.y -= (dy * 2 * share) / this.height;
+    } else {
+      const k = this.degreesPerPixel();
+      // Nearer the poles a pixel covers more degrees of longitude
+      this.pending.lon -= (dx * k) / Math.max(0.25, Math.cos(this.lat * DEG));
+      this.pending.lat += dy * k;
+    }
     if (this.pointers.size === 2) {
       const spread = this.spread();
       if (this.pinch > 0) this.zoomBy(Math.log(spread / this.pinch) * 0.9);
@@ -154,6 +203,12 @@ export class GlobeControls {
   private up(e: PointerEvent) {
     if (!this.pointers.delete(e.pointerId)) return;
     this.pinch = this.spread();
+    if (this.panning) {
+      this.panning = false;
+      this.element.classList.remove("panning");
+      this.wake();
+      return;
+    }
     if (this.pointers.size) return;
     this.dragging = false;
     this.element.classList.remove("dragging");
