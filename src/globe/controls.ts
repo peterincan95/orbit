@@ -16,8 +16,10 @@
 //
 // Locked (CONFIG.controls.locked), the camera ignores the pointer and keys, unless the
 // page has handed the globe to the user (setFree), which also stops the orbit.
-// With CONFIG.orbit.speed above 0 it flies its own orbit: along a great
-// circle from the orbit's start, looking off to one side of the way it's going.
+// Otherwise it flies its own orbit: a fixed path round the globe (a great circle
+// tilted CONFIG.orbit.inclination to the equator), looking off to one side of the
+// way it's going. A position on the path is in degrees from where it crosses the
+// equator going north. Taking the globe back glides the camera onto the path again.
 import { PerspectiveCamera, Vector3 } from "three";
 import { CONFIG } from "../config.js";
 import { DEG, toWorld } from "./geo";
@@ -73,9 +75,13 @@ export class GlobeControls {
   private pinch = 0;
   private height = 1;
   private abort = new AbortController();
-  /** Where the orbit is (unit vector) and which way it's going (along the ground) */
-  private orbitAt: Vector3 | null = null;
-  private orbitWay = new Vector3();
+  /** Where the orbit is on its path, degrees from the northward equator crossing */
+  private orbitAt: number | null = null;
+  /** Still to go to a position asked for (setOrbitTarget): flown off faster than the orbit */
+  private chase = 0;
+  private chaseSpeed = 0;   // degrees per second, on top of the orbit's own
+  /** Gliding back onto the path from where the globe view left the camera */
+  private returning: { from: Vector3; heading: number; t: number } | null = null;
 
   constructor(private element: HTMLElement, private wake: () => void) {
     const on = <K extends keyof HTMLElementEventMap>(type: K, fn: (e: HTMLElementEventMap[K]) => void, options = {}) =>
@@ -137,21 +143,36 @@ export class GlobeControls {
   /** The sun's direction, kept current by the globe: the orbit's start is set by it. */
   sun: Vector3 | null = null;
 
+  /** A place on the orbit's path: where (unit vector) and which way it's going. */
+  orbitPose(position: number, at = new Vector3(), way = new Vector3()) {
+    const o = CONFIG.orbit;
+    const node = toWorld(o.node, 0).normalize();
+    // In the path's plane: the node, and 90° on from it (up at the inclination, eastwards)
+    const q = towards(node, 90).multiplyScalar(Math.cos(o.inclination * DEG)).addScaledVector(UP, Math.sin(o.inclination * DEG));
+    const c = Math.cos(position * DEG), s = Math.sin(position * DEG);
+    at.copy(node).multiplyScalar(c).addScaledVector(q, s);
+    way.copy(node).multiplyScalar(-s).addScaledVector(q, c);
+    return { at, way };
+  }
+
+  /** Longitude and latitude of a place on the path. */
+  orbitPlace(position: number) {
+    const { at } = this.orbitPose(position);
+    return { longitude: Math.atan2(at.x, at.z) / DEG, latitude: Math.asin(clamp(at.y, -1, 1)) / DEG };
+  }
+
   /** Puts the camera back at the orbit's start. With CONFIG.orbit.sunrise, the start slides
-   * along the track until the horizon ahead has the sun at that angle from overhead. The
+   * along the path until the horizon ahead has the sun at that angle from overhead. The
    * horizon's distance depends on the window's shape, so this keeps the dawn the same in any. */
-  restartOrbit(from?: { longitude: number; latitude: number; travel: number }) {
-    const o = from ?? CONFIG.orbit;
-    const at = (this.orbitAt = toWorld(o.longitude, o.latitude).normalize());
-    const way = this.orbitWay.copy(towards(at, o.travel));
+  restartOrbit(from?: { position: number }) {
+    let position = from?.position ?? CONFIG.orbit.start;
     if (!from && this.sun && CONFIG.orbit.sunrise > 0) {
       // The horizon's angle round the globe from below the camera
       const dip = Math.acos(1 / this.horizonView(this.horizonZoom).distance) / DEG;
-      const want = Math.cos((CONFIG.orbit.sunrise + dip) * DEG), axis = new Vector3().crossVectors(at, way).normalize();
-      // The nearest place along the track, either way, where it crosses that angle; none
+      const want = Math.cos((CONFIG.orbit.sunrise + dip) * DEG);
+      // The nearest place along the path, either way, where it crosses that angle; none
       // within 45° (the window is too unlike the one it was tuned in) leaves it where set
-      const p = new Vector3();
-      const miss = (step: number) => p.copy(at).applyAxisAngle(axis, step * DEG).dot(this.sun!) - want;
+      const miss = (step: number) => this.orbitPose(position + step).at.dot(this.sun!) - want;
       let best = 0;
       for (let step = 0.25; step <= 45; step += 0.25) {
         const ahead = Math.sign(miss(step)) !== Math.sign(miss(step - 0.25));
@@ -161,32 +182,73 @@ export class GlobeControls {
           break;
         }
       }
-      at.applyAxisAngle(axis, best * DEG);
-      way.applyAxisAngle(axis, best * DEG);
+      position += best;
     }
+    this.orbitAt = ((position % 360) + 360) % 360;
+    this.chase = this.chaseSpeed = 0;
+    this.returning = null;
     this.wake();
   }
 
-  /** Where the orbit is now, and the bearing it's going on: for saving as its start. */
+  /** Where the orbit is now on its path: for saving as its start. */
   orbitNow() {
-    if (!this.orbitAt) return null;
-    return { longitude: this.lon, latitude: this.lat, travel: bearingOf(this.orbitAt, this.orbitWay) };
+    if (this.orbitAt === null) return null;
+    return { position: this.orbitAt };
+  }
+
+  /** Where the orbit is heading for: where it is, plus what's still to fly from setOrbitTarget. */
+  get orbitTarget() {
+    return this.orbitAt === null ? null : (((this.orbitAt + this.chase) % 360) + 360) % 360;
+  }
+
+  /** Sends the orbit to a position on its path: it speeds along the path, the shorter way,
+   * and slows into it (CONFIG.orbit.catchUp), then flies on as before. */
+  setOrbitTarget(position: number) {
+    if (this.orbitAt === null) return;
+    this.chase = ((((position - this.orbitAt) % 360) + 540) % 360) - 180;
+    this.wake();
   }
 
   private flyOrbit(dt: number, calm: boolean) {
-    if (!this.orbitAt) this.restartOrbit();
-    const at = this.orbitAt!, way = this.orbitWay;
-    if (!calm) {
-      // Along the great circle: both turn about the axis square to them
-      const axis = new Vector3().crossVectors(at, way).normalize();
-      const angle = CONFIG.orbit.speed * dt * DEG;
-      at.applyAxisAngle(axis, angle).normalize();
-      way.applyAxisAngle(axis, angle).normalize();
+    if (this.orbitAt === null) this.restartOrbit();
+    if (calm) {
+      this.orbitAt! += this.chase;
+      this.chase = this.chaseSpeed = 0;
+    } else {
+      // A spring towards the position asked for: speeds up, then slows into it
+      const w = 2 / Math.max(0.05, CONFIG.orbit.catchUp);
+      const t = Math.min(dt, 0.05);
+      this.chaseSpeed += (w * w * this.chase - 2 * w * this.chaseSpeed) * t;
+      let step = this.chaseSpeed * dt;
+      if (Math.abs(this.chase) < 0.02 && Math.abs(this.chaseSpeed) < 0.1) {
+        step = this.chase;
+        this.chaseSpeed = 0;
+      }
+      this.chase -= step;
+      this.orbitAt! += CONFIG.orbit.speed * dt + step;
     }
-    this.lon = Math.atan2(at.x, at.z) / DEG;
-    this.lat = Math.asin(clamp(at.y, -1, 1)) / DEG;
+    this.orbitAt = ((this.orbitAt! % 360) + 360) % 360;
+    const { at, way } = this.orbitPose(this.orbitAt);
     // The view looks off to the side; a positive heading turns screen-up west of north
-    this.heading = -(bearingOf(at, way) + CONFIG.orbit.look);
+    let heading = -(bearingOf(at, way) + CONFIG.orbit.look);
+    let where = at;
+    if (this.returning) {
+      // From where the user left the globe back onto the path
+      const r = this.returning;
+      r.t = calm ? 1 : r.t + dt / Math.max(0.05, CONFIG.horizon.transition);
+      const k = Math.min(1, r.t), e = k * k * (3 - 2 * k);
+      const angle = r.from.angleTo(at);
+      if (angle > 1e-6) {
+        const axis = new Vector3().crossVectors(r.from, at).normalize();
+        where = r.from.clone().applyAxisAngle(axis, angle * e);
+      }
+      const turn = ((((heading - r.heading) % 360) + 540) % 360) - 180;
+      heading = r.heading + turn * e;
+      if (k >= 1) this.returning = null;
+    }
+    this.lon = Math.atan2(where.x, where.z) / DEG;
+    this.lat = Math.asin(clamp(where.y, -1, 1)) / DEG;
+    this.heading = heading;
   }
 
   /** Whether the user has the globe: the orbit stops and the pointer and keys work. */
@@ -195,14 +257,12 @@ export class GlobeControls {
     return CONFIG.controls.locked && !this.free;
   }
 
-  /** Hands the globe to the user, or takes it back: the orbit then carries on from where
-   * the user left it, on the bearing it was flying. */
+  /** Hands the globe to the user, or takes it back: the camera then glides back onto the
+   * orbit's path, where the orbit was when the user took the globe. */
   setFree(free: boolean) {
     if (free === this.free) return;
-    if (!free && this.orbitAt) {
-      const travel = bearingOf(this.orbitAt, this.orbitWay);
-      this.orbitAt = toWorld(this.lon, this.lat).normalize();
-      this.orbitWay.copy(towards(this.orbitAt, travel));
+    if (!free && this.orbitAt !== null) {
+      this.returning = { from: toWorld(this.lon, this.lat).normalize(), heading: this.heading, t: 0 };
     }
     this.free = free;
     this.dragging = false;
@@ -283,7 +343,7 @@ export class GlobeControls {
     this.place(this.camera, this.lon, this.lat, this.distance);
     return this.dragging || this.spin.lon !== 0 || this.spin.lat !== 0 || this.spin.heading !== 0 || this.blend !== goal
       || this.zoom !== this.targetZoom || this.horizonZoom !== this.targetHorizonZoom
-      || CONFIG.controls.autoRotate !== 0 || (CONFIG.orbit.speed > 0 && !calm);
+      || CONFIG.controls.autoRotate !== 0 || (orbiting && (CONFIG.orbit.speed > 0 || this.chase !== 0 || !!this.returning) && !calm);
   }
 
   place(camera: PerspectiveCamera, lon: number, lat: number, distance: number) {

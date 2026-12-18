@@ -7,6 +7,7 @@ import { createWeather, WEATHER, type WeatherId } from "./layers/weather";
 import { STRINGS } from "./strings.js";
 import { createFilmUi, markFilmText } from "./ui/film";
 import { playIntro } from "./ui/intro";
+import { createTitleCard } from "./ui/title-card";
 import { createMenu } from "./ui/menu";
 
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -78,6 +79,90 @@ function start() {
   };
   const dayOf = (time: Date) => Math.floor((time.getTime() - Date.UTC(time.getUTCFullYear(), 0, 1)) / 86400000) + 1;
 
+  // ---- The title card, with its own film effects ----
+  const titleCard = createTitleCard($("title"));
+  let configTitle = JSON.stringify(CONFIG.title);
+
+  // ---- Layers: each checkbox switches one, which fades in or out ----
+  const layerBoxes = [...document.querySelectorAll<HTMLInputElement>("#layers-list input[data-layer]")];
+  type LayerId = "clouds" | "lightning" | "aurora";
+  const showLayers = () => {
+    for (const box of layerBoxes) box.checked = CONFIG[box.dataset.layer as LayerId].visible;
+    // Lightning lights the clouds: it can't be on without them
+    const lightning = layerBoxes.find((box) => box.dataset.layer === "lightning");
+    if (lightning) {
+      lightning.disabled = !CONFIG.clouds.visible;
+      // Shown off while it can't be on; its own setting is kept for when the clouds come back
+      if (lightning.disabled) lightning.checked = false;
+    }
+  };
+  for (const box of layerBoxes) {
+    box.addEventListener("change", () => {
+      CONFIG[box.dataset.layer as LayerId].visible = box.checked;
+      showLayers();
+      globe.wake();
+    });
+  }
+  showLayers();
+
+  // ---- Settings: time of day (UTC), moving the sun ----
+  const timeOfDay = $("time-of-day") as HTMLInputElement;
+  const timeValue = $("time-of-day-value");
+  const hourOf = (time: Date) => time.getUTCHours() + time.getUTCMinutes() / 60 + time.getUTCSeconds() / 3600;
+  // The hour asked for: the sun eases there (CONFIG.sun.smoothing); null when it's arrived
+  let wantedHour: number | null = null;
+  const showHour = (hour: number) => {
+    const minutes = Math.round(hour * 60) % 1440;
+    timeValue.textContent = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")} ${STRINGS.settings.utc}`;
+  };
+  const showTimeOfDay = () => {
+    wantedHour = null;
+    const hour = hourOf(globe.time);
+    timeOfDay.value = String(hour);
+    showHour(hour);
+  };
+  timeOfDay.addEventListener("input", () => {
+    wantedHour = Number(timeOfDay.value);
+    showHour(wantedHour);
+    globe.wake();
+  });
+  globe.animate((_seconds, dt) => {
+    if (wantedHour === null) return false;
+    const hour = hourOf(globe.time);
+    const k = 1 - Math.exp(-dt / Math.max(0.01, CONFIG.sun.smoothing));
+    const next = Math.abs(wantedHour - hour) < 0.005 ? wantedHour : hour + (wantedHour - hour) * k;
+    globe.setHour(next);
+    if (next === wantedHour) wantedHour = null;
+    return true;
+  });
+
+  // ---- Settings: orbit position. Moving it sends the orbit flying along its path there ----
+  const orbitPosition = $("orbit-position") as HTMLInputElement;
+  const orbitValue = $("orbit-position-value");
+  const degrees = (value: number, positive: string, negative: string) =>
+    `${Math.abs(Math.round(value))}°${value >= 0 ? positive : negative}`;
+  let shownOrbit = "";
+  const showOrbit = () => {
+    const target = globe.controls.orbitTarget;
+    if (target === null) return;
+    // The slider follows the orbit, except while it's held
+    if (!orbitHeld) orbitPosition.value = target.toFixed(1);
+    const { longitude, latitude } = globe.controls.orbitPlace(target);
+    const c = STRINGS.settings.compass;
+    const text = `${degrees(latitude, c.north, c.south)} ${degrees(longitude, c.east, c.west)}`;
+    if (text !== shownOrbit) orbitValue.textContent = shownOrbit = text;
+  };
+  let orbitHeld = false;
+  orbitPosition.addEventListener("pointerdown", () => (orbitHeld = true));
+  addEventListener("pointerup", () => (orbitHeld = false));
+  orbitPosition.addEventListener("input", () => {
+    globe.controls.setOrbitTarget(Number(orbitPosition.value));
+    showOrbit();
+  });
+  globe.animate(() => {
+    showOrbit();
+  });
+
   let configTime = CONFIG.sun.time;
   let configDay = CONFIG.sun.dayOfYear;
   let configWeather = CONFIG.weather.show;
@@ -97,9 +182,18 @@ function start() {
   viewToggle.addEventListener("click", () => setView(view === "globe" ? "horizon" : "globe"));
   setView(view);
 
-  let configOrbit = JSON.stringify([CONFIG.orbit.longitude, CONFIG.orbit.latitude, CONFIG.orbit.travel]);
+  const orbitKey = () => JSON.stringify([CONFIG.orbit.inclination, CONFIG.orbit.node, CONFIG.orbit.start, CONFIG.orbit.sunrise]);
+  let configOrbit = orbitKey();
   const refresh = () => {
     applyStrings();
+    // A change to the title card's look shows it for a moment
+    const title = JSON.stringify(CONFIG.title);
+    if (title !== configTitle) {
+      configTitle = title;
+      titleCard.apply();
+      titleCard.preview();
+    }
+    showLayers();
     if (CONFIG.sun.time !== configTime) {
       // A new time sets the day too
       configTime = CONFIG.sun.time;
@@ -109,12 +203,13 @@ function start() {
       configDay = CONFIG.sun.dayOfYear;
       globe.setTime(onDay(globe.time, configDay));
     }
+    showTimeOfDay();
     if (CONFIG.weather.show !== configWeather) {
       configWeather = CONFIG.weather.show;
       showWeather(configWeather);
     }
-    // A new orbit start flies from there
-    const orbit = JSON.stringify([CONFIG.orbit.longitude, CONFIG.orbit.latitude, CONFIG.orbit.travel, CONFIG.orbit.sunrise]);
+    // A new path or start flies from there
+    const orbit = orbitKey();
     if (orbit !== configOrbit) {
       configOrbit = orbit;
       globe.controls.restartOrbit();
@@ -127,10 +222,11 @@ function start() {
   };
 
   globe.setTime(onDay(new Date(CONFIG.sun.time), CONFIG.sun.dayOfYear));
+  showTimeOfDay();
   // A reload carries on from where the orbit was, without the title (kept for this tab only,
   // so a new visit starts from the beginning)
   const RESUME = "orbit.resume";
-  let resume: { longitude: number; latitude: number; travel: number } | null = null;
+  let resume: { position?: number; hour?: number } | null = null;
   try {
     resume = JSON.parse(sessionStorage.getItem(RESUME) ?? "null");
   } catch {
@@ -140,7 +236,8 @@ function start() {
   const remember = () => {
     if (restarting) return;
     const now = globe.controls.orbitNow();
-    if (now) sessionStorage.setItem(RESUME, JSON.stringify(now));
+    const time = globe.time;
+    if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, hour: time.getUTCHours() + time.getUTCMinutes() / 60 }));
   };
 
   // ---- Restart: fades to black and loads again from the beginning, opening and all ----
@@ -175,10 +272,15 @@ function start() {
   globe.load()
     .then(() => {
       // From the start (or where it was), whatever time loading took, for this window's shape
-      globe.controls.restartOrbit(resume ?? undefined);
+      if (resume?.hour != null) {
+        globe.setHour(resume.hour);
+        showTimeOfDay();
+      }
+      // (one saved before the orbit had a fixed path has no position: it starts afresh)
+      globe.controls.restartOrbit(resume?.position != null ? { position: resume.position } : undefined);
       setInterval(remember, 1000);
       addEventListener("pagehide", remember);
-      return playIntro($("veil"), $("title"), !!resume);
+      return playIntro($("veil"), $("title"), !!resume, titleCard);
     })
     .then(() => {
       menu.start();
@@ -192,20 +294,22 @@ function start() {
     });
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { __globe: globe, __config: CONFIG, __weather: weather });
+    Object.assign(window, { __globe: globe, __config: CONFIG, __weather: weather, __title: titleCard });
     // @ts-ignore: carto-dev-editor is a local JS package without types
     Promise.all([import("carto-dev-editor"), import("./editor-fields")]).then(([{ editor }, { editorFields }]) => {
       editor.register("settings", {
         refresh,
         fields: editorFields(),
         main: [
-          "CONFIG.orbit.longitude", "CONFIG.orbit.latitude", "CONFIG.orbit.travel", "CONFIG.orbit.look", "CONFIG.orbit.sunrise", "CONFIG.orbit.speed",
+          "CONFIG.orbit.inclination", "CONFIG.orbit.node", "CONFIG.orbit.start", "CONFIG.orbit.look", "CONFIG.orbit.sunrise", "CONFIG.orbit.speed", "CONFIG.orbit.catchUp",
           "CONFIG.intro.fadeFromBlack", "CONFIG.intro.titleDelay", "CONFIG.intro.titleHold", "CONFIG.menu.revealZone",
+          "CONFIG.title.color", "CONFIG.title.weight", "CONFIG.title.grain", "CONFIG.title.weave", "CONFIG.title.halation", "CONFIG.title.bloom", "CONFIG.title.flicker", "CONFIG.title.dust",
           "CONFIG.horizon.position", "CONFIG.horizon.zoom", "CONFIG.horizon.curved",
           "CONFIG.sun.time", "CONFIG.sun.dayOfYear", "CONFIG.sun.visible", "CONFIG.sun.intensity",
           "CONFIG.land.brightness", "CONFIG.land.relief", "CONFIG.performance.tileSharpness",
           "CONFIG.ocean.deepColor", "CONFIG.ocean.shallowColor", "CONFIG.ocean.glint", "CONFIG.ocean.roughness",
-          "CONFIG.clouds.opacity", "CONFIG.clouds.clearAt", "CONFIG.clouds.solidAt", "CONFIG.clouds.detail", "CONFIG.clouds.hoursPerSecond", "CONFIG.clouds.shadow",
+          "CONFIG.layers.fade",
+          "CONFIG.clouds.visible", "CONFIG.clouds.opacity", "CONFIG.clouds.clearAt", "CONFIG.clouds.solidAt", "CONFIG.clouds.detail", "CONFIG.clouds.hoursPerSecond", "CONFIG.clouds.shadow",
           "CONFIG.lightning.visible", "CONFIG.lightning.rate", "CONFIG.lightning.brightness", "CONFIG.lightning.size",
           "CONFIG.aurora.visible", "CONFIG.aurora.kp", "CONFIG.aurora.brightness", "CONFIG.aurora.speed",
           "CONFIG.night.lightsColor", "CONFIG.night.lightsBrightness", "CONFIG.night.ambient", "CONFIG.night.switchVariation",
@@ -219,9 +323,7 @@ function start() {
           get: () => {
             const now = globe.controls.orbitNow();
             return now ? {
-              "CONFIG.orbit.longitude": Number(now.longitude.toFixed(2)),
-              "CONFIG.orbit.latitude": Number(now.latitude.toFixed(2)),
-              "CONFIG.orbit.travel": Number(((now.travel + 360) % 360).toFixed(1)),
+              "CONFIG.orbit.start": Number(now.position.toFixed(1)),
             } : {};
           },
         },

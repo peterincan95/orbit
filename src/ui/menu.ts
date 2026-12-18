@@ -56,7 +56,7 @@ export function createMenu(nav: HTMLElement): Menu {
     clearTimeout(hideTimer);
     // Focus counts only from the keyboard: a click leaves its button focused too
     const focused = document.activeElement;
-    const wanted = pointerNear || (!!focused && nav.contains(focused) && focused.matches(":focus-visible"));
+    const wanted = pointerNear || dragging || (!!focused && nav.contains(focused) && focused.matches(":focus-visible"));
     if (wanted) fadeTo(true);
     else hideTimer = window.setTimeout(() => fadeTo(false), CONFIG.menu.hideDelay * 1000);
   };
@@ -85,6 +85,19 @@ export function createMenu(nav: HTMLElement): Menu {
     if (e.pointerType !== "touch" || nav.contains(e.target as Node)) return;
     pointerNear = nearTop(e.clientY);
     decide();
+  });
+  // Dragging a slider keeps the menu, wherever the pointer goes meanwhile
+  let dragging = false;
+  nav.addEventListener("pointerdown", (e) => {
+    if ((e.target as Element).matches("input[type=range]")) dragging = true;
+  });
+  addEventListener("pointerup", () => {
+    if (!dragging) return;
+    dragging = false;
+    decide();
+  });
+  addEventListener("pointercancel", () => {
+    dragging = false;
   });
   nav.addEventListener("focusin", decide);
   nav.addEventListener("focusout", () => setTimeout(decide));

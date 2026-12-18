@@ -30,7 +30,7 @@ function noiseTile(colour: boolean) {
 
 /** Gives each label a copy of its text, which the CSS fills with grain and scan lines. */
 export function markFilmText(root: ParentNode = document) {
-  for (const el of root.querySelectorAll<HTMLElement>(".title, .menu-heading, .menu-list button, .check span")) {
+  for (const el of root.querySelectorAll<HTMLElement>(".menu-heading, .menu-list button, .check span")) {
     el.dataset.filmText = el.textContent ?? "";
   }
 }

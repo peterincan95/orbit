@@ -285,7 +285,10 @@ void main() {
   vec3 disc = sunLight * sunDisc.y * smoothstep(sunDisc.x, sunDisc.x * 0.8, sunApart);
 
   // The aurora's shell, from about 90 to 420 km up: where this ray is inside it
-  vec3 aurora = vec3(0.0);
+  // The stretch beyond the point where the ray skims lowest is seen through the
+  // thick low air: it's dimmed by the air's transmittance (below), so it fades out
+  // towards the horizon instead of stopping where the ground hides it
+  vec3 aurora = vec3(0.0), auroraFar = vec3(0.0);
   if (auroraLook.w > 0.0) {
     float outer = 1.0 + 420.0 * KM, inner = 1.0 + 88.0 * KM;
     float outerHalf = outer * outer - off2;
@@ -296,7 +299,7 @@ void main() {
       if (innerHalf > 0.0) {
         // Down to the bottom of the shell, and out again beyond it if the ray misses the ground
         aurora += auroraAlong(eye, rd, t0, along - sqrt(innerHalf), jitter);
-        if (!ground) aurora += auroraAlong(eye, rd, along + sqrt(innerHalf), t1, jitter);
+        if (!ground) auroraFar = auroraAlong(eye, rd, along + sqrt(innerHalf), t1, jitter) * auroraLook.y;
       } else {
         aurora += auroraAlong(eye, rd, t0, t1, jitter);
       }
@@ -306,7 +309,7 @@ void main() {
 
   // Above the air: only the aurora (it reaches higher than the air's top) and the sun
   if (airHalf <= 0.0 || along < 0.0) {
-    color = vec4(disc + aurora, 1.0);
+    color = vec4(disc + aurora + auroraFar, 1.0);
     return;
   }
 
@@ -317,7 +320,7 @@ void main() {
   air *= sunLight * airLook.x;
 
   if (!ground) {
-    color = vec4(air + aurora + disc * through, dot(through, vec3(1.0 / 3.0)));
+    color = vec4(air + aurora + auroraFar * through + disc * through, dot(through, vec3(1.0 / 3.0)));
     return;
   }
 
@@ -362,11 +365,13 @@ void main() {
   float fine = clamp(1.6 - length(dpx) * cloudSat.w * 1.2, 0.0, 1.0);
   vec2 clouds = cloudsAt(cloudPoint, dx, dy, fine);
   float raw = clouds.y;
+  // cloudSat2.y: how much the clouds layer is shown, fading as it's switched
+  clouds.x *= cloudSat2.y;
   float cloud = clouds.x * cloudLook.x;
 
   vec3 sunAcross = sun - mu * n;   // along the ground, towards the sun
   vec3 shadowFrom = normalize(n + sunAcross * cloudShape.x * 1.6 / max(mu, 0.12));
-  float shadow = mu > -0.15 ? cloudsAt(shadowFrom, dx * 1.5, dy * 1.5, 0.0).x : 0.0;
+  float shadow = mu > -0.15 ? cloudsAt(shadowFrom, dx * 1.5, dy * 1.5, 0.0).x * cloudSat2.y : 0.0;
   float sunThrough = 1.0 - shadow * cloudShape.y * cloudLook.x;
 
   // ---- Light on the surface ----
@@ -397,7 +402,7 @@ void main() {
 
   // ---- Night ----
   float night = 1.0 - smoothstep(-0.12, 0.06, mu);
-  vec3 cityGlow = vec3(0.0);
+  vec3 cityLights = vec3(0.0), cityGlow = vec3(0.0);
   // Moonlight: the eye sees little colour in it, so the surface is half greyed
   surface += mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), 0.6) * nightAmbient;
   // City lights don't all come on at once: each place gets its own moment,
@@ -415,9 +420,9 @@ void main() {
     float around = textureGrad(skyMap, p, dx * 9.0 + vec2(0.0015, 0.0), dy * 9.0 + vec2(0.0, 0.003)).r;
     // Bright cores burn towards white, the outskirts stay amber
     vec3 tone = mix(lightsColor, vec3(1.0, 0.9, 0.75), 0.6 * smoothstep(0.1, 0.9, city));
-    surface += tone * city * lightsLook.x * switchedOn;
+    // Added after the clouds, which hide them by how thick they are
+    cityLights = tone * city * lightsLook.x * switchedOn;
     cityGlow = lightsColor * around * lightsLook.x * lightsLook.z * switchedOn * 0.35;
-    surface += cityGlow;
   }
 
   // ---- Clouds over it ----
@@ -433,9 +438,20 @@ void main() {
     float shade = clamp(1.0 + bump * 2.2, 0.12, 1.7);
     float wrap = max((cmu + 0.06) / 1.06, 0.0);
     vec3 bright = cloudColor * cloudLook.w / PI * (cSun * wrap * shade + skyHere * 1.1);
-    bright += cloudColor * nightAmbient * cloudSat2.x + cityGlow * 0.7;
+    bright += cloudColor * nightAmbient * cloudSat2.x;
     float hides = mix(cloud, cloud * lightsLook.w, night);
     surface = mix(surface, bright, hides);
+  }
+
+  // ---- City lights, through the clouds ----
+  // Thin cloud dims them (night.cloudBlock) and blurs them into a glow; deep cloud
+  // (cold, tall tops: a storm, a hurricane's core) hides them altogether
+  if (switchedOn > 0.0) {
+    float cover = clouds.x;
+    float dense = cover * smoothstep(0.5, 0.85, raw);
+    float block = cover * mix(lightsLook.w, 1.0, dense);
+    surface += cityLights * (1.0 - block);
+    surface += cityGlow * (1.0 - cover + cover * 0.7 * (1.0 - dense));
   }
 
   // ---- Lightning: flashes light their cloud from inside ----

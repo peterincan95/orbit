@@ -12,15 +12,18 @@ function fade(element: HTMLElement, to: number, seconds: number) {
 
 /** Runs the opening. Resolves when it's time for the menu to come in. With short, only the
  * fade from black (a reload, carrying on from where it was). */
-export async function playIntro(veil: HTMLElement, title: HTMLElement, short = false) {
+export async function playIntro(veil: HTMLElement, title: HTMLElement, short = false, card?: { start(): void; stop(): void }) {
   const t = CONFIG.intro;
   // Two frames so the starting opacity is drawn before the fade begins
   await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
   fade(veil, 0, t.fadeFromBlack);
   if (short) return wait(t.menuDelay);
   await wait(t.titleDelay);
+  card?.start();
   fade(title, 1, t.titleFadeIn);
   await wait(t.titleFadeIn + t.titleHold);
   fade(title, 0, t.titleFadeOut);
-  await wait(t.titleFadeOut + t.menuDelay);
+  await wait(t.titleFadeOut);
+  card?.stop();
+  await wait(t.menuDelay);
 }

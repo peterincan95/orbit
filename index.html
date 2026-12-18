@@ -14,12 +14,9 @@
       <div class="menu-group" data-group="layers">
         <button type="button" class="menu-heading" aria-expanded="false" aria-controls="layers-list" data-copy="menu.layers"></button>
         <ul class="menu-list" id="layers-list" hidden>
-          <!-- Not wired to the globe yet -->
-          <li><label class="check"><input type="checkbox" data-layer="cities" /><span data-copy="layers.cities"></span></label></li>
-          <li><label class="check"><input type="checkbox" data-layer="temperature" /><span data-copy="layers.temperature"></span></label></li>
-          <li><label class="check"><input type="checkbox" data-layer="hotspots" /><span data-copy="layers.hotspots"></span></label></li>
-          <li><label class="check"><input type="checkbox" data-layer="wind" /><span data-copy="layers.wind"></span></label></li>
-          <li><label class="check"><input type="checkbox" data-layer="borders" checked /><span data-copy="layers.borders"></span></label></li>
+          <li><label class="check"><input type="checkbox" data-layer="clouds" /><span data-copy="layers.clouds"></span></label></li>
+          <li><label class="check"><input type="checkbox" data-layer="lightning" /><span data-copy="layers.lightning"></span></label></li>
+          <li><label class="check"><input type="checkbox" data-layer="aurora" /><span data-copy="layers.aurora"></span></label></li>
         </ul>
       </div>
       <div class="menu-group" data-group="look">
@@ -29,10 +26,14 @@
       <div class="menu-group" data-group="settings">
         <button type="button" class="menu-heading" aria-expanded="false" aria-controls="settings-list" data-copy="menu.settings"></button>
         <ul class="menu-list" id="settings-list" hidden>
-          <!-- Placeholders, not wired yet -->
-          <li><label class="check"><input type="checkbox" checked /><span data-copy="settings.first"></span></label></li>
-          <li><label class="check"><input type="checkbox" /><span data-copy="settings.second"></span></label></li>
-          <li><label class="check"><input type="checkbox" /><span data-copy="settings.third"></span></label></li>
+          <li class="range">
+            <label for="time-of-day"><span data-copy="settings.timeOfDay"></span><output id="time-of-day-value" for="time-of-day"></output></label>
+            <input type="range" id="time-of-day" min="0" max="24" step="0.25" />
+          </li>
+          <li class="range">
+            <label for="orbit-position"><span data-copy="settings.orbitPosition"></span><output id="orbit-position-value" for="orbit-position"></output></label>
+            <input type="range" id="orbit-position" min="0" max="360" step="0.5" />
+          </li>
         </ul>
       </div>
     </nav>
@@ -56,7 +57,12 @@
         <path d="M4.5 3.8v4.4h4.4" />
       </svg>
     </button>
-    <h1 class="title film-ui" id="title" data-copy="title"></h1>
+    <div class="title-card" id="title">
+      <div class="title-frame">
+        <h1 class="title-name" data-title-part data-copy="title"></h1>
+        <p class="title-notice" data-title-part data-copy="copyright"></p>
+      </div>
+    </div>
     <div class="veil" id="veil" aria-hidden="true"></div>
     <p id="notice" class="notice" role="status" hidden></p>
 

@@ -50,31 +50,63 @@ body {
   transition-timing-function: cubic-bezier(0.3, 0.6, 0.4, 1);
 }
 
-.title {
+.title-card {
   position: fixed;
-  left: 0;
-  right: 0;
-  /* On the horizon, the letters' feet dipping into the glow (--horizon from CONFIG.horizon.position) */
-  top: calc((1 - var(--horizon, 0.5)) * 100%);
-  margin: 0;
-  /* Letter spacing adds space after the last letter too: pad the start to match */
-  padding-left: 0.96em;
-  font-size: clamp(52px, 8vw, 160px);
-  font-weight: 400;
-  letter-spacing: 0.96em;
-  line-height: 1;
-  text-align: center;
-  text-transform: uppercase;
-  text-shadow:
-    var(--film-fringe, 0 0 0 transparent),
-    var(--film-shadow, 0 0 0 transparent),
-    0 0.04em 0.12em rgb(0 0 0 / 0.55),
-    0 0.02em 0.5em rgb(0 0 0 / 0.35);
-  transform: translateY(-62%);
+  inset: 0;
   opacity: 0;
   pointer-events: none;
   transition-property: opacity;
   transition-timing-function: ease-in-out;
+  color: var(--title-color, #ffc20e);
+}
+
+/* Wanders in the gate (src/ui/title-card.ts) */
+.title-frame {
+  position: absolute;
+  inset: 0;
+}
+
+.title-name {
+  position: absolute;
+  left: 0;
+  right: 0;
+  width: fit-content;
+  margin: 0 auto;
+  /* On the horizon, the letters' feet dipping into the glow (--horizon from CONFIG.horizon.position) */
+  top: calc((1 - var(--horizon, 0.5)) * 100%);
+  /* Letter spacing adds space after the last letter too: pad the start to match */
+  padding-left: 0.96em;
+  font-size: clamp(52px, 8vw, 160px);
+  font-weight: var(--title-weight, 700);
+  letter-spacing: 0.96em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+  transform: translateY(-62%);
+}
+
+/* The copyright line at the foot of the card */
+.title-notice {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: clamp(16px, 3.6vh, 48px);
+  width: fit-content;
+  margin: 0 auto;
+  padding-left: 0.3em;
+  font-size: clamp(11px, 1.05vw, 20px);
+  font-weight: var(--title-weight, 700);
+  letter-spacing: 0.3em;
+  line-height: 1;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.title-dust {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 /* ---- Menu across the top, over a fade to black ---- */
@@ -397,6 +429,85 @@ body {
 .check input:checked {
   background: color-mix(in srgb, var(--ink) 85%, transparent);
   box-shadow: inset 0 0 0 1.5px var(--film-black, #000);
+}
+
+/* Not available (lightning without clouds): faded, its check left as it was */
+.check:has(input:disabled) {
+  color: var(--ink-dim);
+  opacity: 0.45;
+  cursor: default;
+}
+
+.check input:disabled {
+  cursor: default;
+}
+
+/* A slider: its name and value on one line, a thin track below */
+.range {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  color: var(--ink-soft);
+  transition: color 0.3s;
+}
+
+.range:hover,
+.range:focus-within {
+  color: var(--ink);
+}
+
+.range label {
+  display: flex;
+  gap: 0.6em;
+  cursor: pointer;
+}
+
+.range output {
+  font-variant-numeric: tabular-nums;
+}
+
+.range input {
+  appearance: none;
+  width: 9em;
+  height: 1.1em;
+  margin: 0 0 0.3em;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.range input::-webkit-slider-runnable-track {
+  height: 1.5px;
+  background: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+.range input::-moz-range-track {
+  height: 1.5px;
+  background: color-mix(in srgb, currentColor 55%, transparent);
+}
+
+/* A small square, like the checkboxes */
+.range input::-webkit-slider-thumb {
+  appearance: none;
+  width: 0.62em;
+  height: 0.62em;
+  margin-top: calc(0.75px - 0.31em);
+  border: 0;
+  border-radius: 0;
+  background: currentColor;
+}
+
+.range input::-moz-range-thumb {
+  width: 0.62em;
+  height: 0.62em;
+  border: 0;
+  border-radius: 0;
+  background: currentColor;
+}
+
+.range input:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 4px;
 }
 
 .notice {

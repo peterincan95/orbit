@@ -142,13 +142,37 @@ export class Storms {
 
   private uploading = false;
 
+  /** How much each layer is shown, 0–1: eases towards its config's visible, so switching fades */
+  readonly shown = {
+    clouds: CONFIG.clouds.visible ? 1 : 0,
+    lightning: CONFIG.lightning.visible && CONFIG.clouds.visible ? 1 : 0,
+    aurora: CONFIG.aurora.visible ? 1 : 0,
+  };
+
+  /** Eases the layers towards on or off. Returns whether any is still fading. */
+  private fade(dt: number, calm: boolean) {
+    const k = calm ? 1 : Math.min(1, dt / Math.max(0.01, CONFIG.layers.fade));
+    let fading = false;
+    for (const id of ["clouds", "lightning", "aurora"] as const) {
+      // Lightning lights the clouds: none without them
+      const goal = CONFIG[id].visible && (id !== "lightning" || CONFIG.clouds.visible) ? 1 : 0;
+      const now = this.shown[id];
+      this.shown[id] = Math.abs(goal - now) <= k ? goal : now + Math.sign(goal - now) * k;
+      if (this.shown[id] !== goal) fading = true;
+    }
+    this.uniforms.cloudSat2.value = [CONFIG.clouds.moonlight, this.shown.clouds];
+    return fading;
+  }
+
   /** Advances the clouds, the lightning and the aurora. Returns whether it wants frames. */
   update(seconds: number, dt: number, eye: Vector3, calm: boolean) {
     const meta = this.meta;
     const { clouds, aurora } = CONFIG;
     const u = this.uniforms;
-    u.auroraLook.value = [aurora.kp, aurora.visible ? aurora.brightness : 0, seconds * aurora.speed, aurora.visible ? 1 : 0];
-    if (!meta || !this.handle) return aurora.visible && !calm;
+    const fading = this.fade(dt, calm);
+    const auroraShown = this.shown.aurora * this.shown.aurora * (3 - 2 * this.shown.aurora);
+    u.auroraLook.value = [aurora.kp, aurora.brightness * auroraShown, seconds * aurora.speed, auroraShown > 0 ? 1 : 0];
+    if (!meta || !this.handle) return (aurora.visible && !calm) || fading;
     const count = meta.frames.length;
 
     // ---- The clouds' clock: it waits for the next hour to be on the GPU ----
@@ -192,7 +216,7 @@ export class Storms {
       this.cumulative = cores.map((core) => (sum += core[2]));
     }
     const total = this.cumulative[this.cumulative.length - 1] ?? 0;
-    if (lightning.visible && !calm && total > 0) {
+    if (this.shown.lightning > 0 && !calm && total > 0) {
       // Uneven on purpose: flashes come in bursts
       this.spawnDebt += lightning.rate * dt * 2 * Math.random();
       while (this.spawnDebt >= 1) {
@@ -238,14 +262,14 @@ export class Storms {
     }
     const color = hexToVector(lightning.color);
     u.flashColor.value.copy(color);
-    u.flashLook.value = [lightning.visible ? shown : 0, lightning.size, lightning.brightness, 0];
+    u.flashLook.value = [this.shown.lightning > 0 ? shown : 0, lightning.size, lightning.brightness * this.shown.lightning, 0];
   }
 
   /** Applies the config's colours and thresholds */
   refresh() {
     const { clouds, aurora } = CONFIG;
     this.uniforms.cloudSat.value = [clouds.clearAt, clouds.solidAt, clouds.detail, clouds.detailScale];
-    this.uniforms.cloudSat2.value = [clouds.moonlight, 0];
+    this.uniforms.cloudSat2.value = [clouds.moonlight, this.shown.clouds];
     this.uniforms.auroraGreen.value.copy(hexToVector(aurora.green));
     this.uniforms.auroraRed.value.copy(hexToVector(aurora.red));
   }

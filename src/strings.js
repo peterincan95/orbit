@@ -1,6 +1,7 @@
 // Every piece of text the app shows.
 export const STRINGS = {
   title: "Orbit",
+  copyright: "©Peter Atwood MMXXVI",
 
   // Placeholders: lorem ipsum until the copy is written
   globeLabel: "Lorem ipsum dolor sit amet, consectetur adipiscing",
@@ -21,11 +22,9 @@ export const STRINGS = {
 
   // Not wired to the globe yet
   layers: {
-    cities: "Cities",
-    temperature: "Temperature",
-    hotspots: "Hotspots",
-    wind: "Wind",
-    borders: "Borders",
+    clouds: "Clouds",
+    lightning: "Lightning",
+    aurora: "Aurora",
   },
 
   // Each look's name is a setting: CONFIG.film.<look>.name
@@ -33,11 +32,11 @@ export const STRINGS = {
     none: "None",
   },
 
-  // Placeholders until the settings are decided
   settings: {
-    first: "Lorem ipsum",
-    second: "Dolor sit amet",
-    third: "Consectetur",
+    timeOfDay: "Time of day",
+    utc: "UTC",
+    orbitPosition: "Orbit position",
+    compass: { north: "N", south: "S", east: "E", west: "W" },
   },
 
   // Names for the weather data in the dev editor

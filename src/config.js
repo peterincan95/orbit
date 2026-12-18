@@ -31,6 +31,22 @@ export const CONFIG = {
     locked: true, // the pointer and keys can't move the globe
   },
 
+  // The title card, as if printed on old film: its own grain, weave and glow
+  title: {
+    color: "#ffc20e",
+    weight: 700, // 400–900
+    grain: 0.305, // 0–1
+    grainSize: 1.1, // pixels, 0.3–4
+    weave: 0,      // share of the screen's height, 0–0.01, how far the frame wanders
+    halation: 0.545, // 0–1, the red glow hugging the letters
+    halationColor: "#ff3a12",
+    halationSize: 0.045, // share of the letters' height, 0–0.3
+    bloom: 0.39, // 0–1, the wide glow round them
+    flicker: 0,    // 0–0.4
+    dust: 0,    // 0–1, the chance of dust on a frame
+    fps: 24, // 6–60, film frames per second for grain, weave and dust
+  },
+
   // The opening: black fades away, the title comes and goes, then the menu
   intro: {
     fadeFromBlack: 1.5, // seconds, 0–10
@@ -55,16 +71,19 @@ export const CONFIG = {
 
   // The scenic orbit: the camera flies a great circle, looking off to one side
   orbit: {
-    longitude: -33.05, // degrees, -180 to 180, where it starts
-    latitude: 30.21, // degrees, -85 to 85
-    travel: 51.1, // degrees, 0–360, compass bearing it sets off on
+    // A fixed path round the globe: a great circle tilted to the equator
+    inclination: 45, // degrees, 0–90, the path's tilt to the equator
+    node: -90, // degrees, -180 to 180, the longitude where the path crosses the equator going north
+    start: 60, // degrees, 0–360, where on the path it starts, from that crossing
     look: 0, // degrees, -180 to 180, where it looks, from the way it's going (0 = ahead, 90 = to the right)
     sunrise: 79, // degrees, 0–120, the sun's angle from overhead at the horizon ahead at the start; more is darker (0 = start where set)
     speed: 0.36, // degrees of arc per second, 0–3 (0 = still)
+    catchUp: 0.5, // seconds, 0.2–4, about how long it takes to fly to a position set with the slider
   },
 
   sun: {
     time: "2024-10-10T04:15:00Z", // UTC
+    smoothing: 0.11, // seconds, 0–2, how the sun eases to a time set with the slider
     dayOfYear: 284, // 1–365, the date the sun is set to (172 = 21 June, 355 = 21 December)
     visible: true,  // the sun's disc in the sky (its glow in the air stays)
     intensity: 15.6, // 0–40
@@ -92,7 +111,13 @@ export const CONFIG = {
     roughnessVariation: 0.35, // 0–1, streaks in the reflection
   },
 
+  // The Layers menu switches these, fading them in and out
+  layers: {
+    fade: 0.6, // seconds, 0–3, how long a layer takes to fade in or out
+  },
+
   clouds: {
+    visible: true,
     opacity: 0.53, // 0–1
     coverage: 0.16, // 0–0.6, higher thins the clouds out
     softness: 0.84, // 0.1–1
@@ -115,18 +140,18 @@ export const CONFIG = {
 
   lightning: {
     visible: true,
-    rate: 120, // flashes per second over the whole globe, 0–400 (the real Earth has about 45)
+    rate: 77,  // flashes per second over the whole globe, 0–400 (the real Earth has about 45)
     brightness: 14, // 0–40
     size: 0.006, // Earth radii, 0.001–0.03, the glow round a flash (0.006 is about 40 km)
-    decay: 0.06, // seconds, 0.02–0.3, how fast each stroke fades
-    color: "#dfe6ff",
+    decay: 0.03, // seconds, 0.02–0.3, how fast each stroke fades
+    color: "#b4c4fe",
   },
 
   aurora: {
     visible: true,
-    kp: 8, // 0–9, storm strength: the oval grows towards the equator (the real storm reached 8.7 late on 10 Oct)
-    brightness: 1, // 0–5
-    speed: 1, // 0–5, how fast the curtains move
+    kp: 4.5, // 0–9, storm strength: the oval grows towards the equator (the real storm reached 8.7 late on 10 Oct)
+    brightness: 1.26, // 0–5
+    speed: 3.06, // 0–5, how fast the curtains move
     green: "#3dff7a",
     red: "#ff3050",
   },
@@ -256,7 +281,7 @@ export const CONFIG = {
   // Film looks: each replaces every lens setting above. "none" uses the lens's.
   film: {
     transition: 0.8, // seconds, 0–3, the blend from one look to the next
-    onText: 0.45, // 0–1, how much of the look reaches the menu and title (1 = as strong as on the globe)
+    onText: 0.685, // 0–1, how much of the look reaches the menu and title (1 = as strong as on the globe)
     look: "none", // none, kodak, sixteen, polaroid, technicolor, vhs or nasaTv: the menu's choice
     kodak: { // Apollo-era Ektachrome on a Hasselblad: deep blacks, rich blues, fine grain
       name: "One Small Step", // the name in the menu
