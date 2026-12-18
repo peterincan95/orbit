@@ -136,6 +136,12 @@ body {
   background: var(--panel);
 }
 
+.film-bar {
+  padding: 6px;
+  border-radius: 999px;
+  background: var(--panel);
+}
+
 .playback[hidden],
 .playing[hidden] {
   display: none;

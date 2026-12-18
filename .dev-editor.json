@@ -2,6 +2,8 @@
   "settings": {
     "added": [
       "CONFIG.borders.color",
+      "CONFIG.film.nasaTv.tracking",
+      "CONFIG.film.vhs.tracking",
       "CONFIG.lens.saturation",
       "CONFIG.performance.anisotropy"
     ],

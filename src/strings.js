@@ -12,6 +12,28 @@ export const STRINGS = {
     horizon: "Horizon",
   },
 
+  film: {
+    label: "Film",
+    none: "None",
+    // The menu shows nicknames or names, as CONFIG.film.nicknames says
+    nicknames: {
+      kodak: "One Small Step",
+      sixteen: "Friendship 7",
+      polaroid: "Go for Orbit",
+      technicolor: "The Right Stuff",
+      vhs: "For All Mankind",
+      nasaTv: "Houston, We Have a Problem",
+    },
+    names: {
+      kodak: "Kodak",
+      sixteen: "16mm",
+      polaroid: "Polaroid",
+      technicolor: "Technicolor",
+      vhs: "VHS",
+      nasaTv: "NASA TV",
+    },
+  },
+
   weather: {
     label: "Show",
     none: "None",

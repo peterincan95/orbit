@@ -166,16 +166,223 @@ export const CONFIG = {
     contrast: 1.2, // 0.5–1.6
     saturation: 1.05, // 0–2
     shadowTint: "#000205", // colour of black
+    whiteTint: "#ffffff", // colour of white
     bloom: 0.16, // 0–1
     bloomThreshold: 0.9, // 0–4
     bloomSpread: 0.75, // 0–1
+    bloomTint: "#ffffff", // colour of the glow (reddish for film halation)
     chromaticAberration: 0.0153,  // 0–0.03, share of the screen: how far the colours smear at the corners
     dispersionSteps: 8, // 3–32, taps along the smear: more is smoother and slower
     vignette: 0.35, // 0–1
     vignetteSoftness: 0.65, // 0.1–1
     grain: 0.018, // 0–0.15
+    grainSize: 1, // px, 1–4, size of the grain's clumps
+    grainColour: 0, // 0–1, 0 = grey grain, 1 = grain in colour
+    softness: 0, // px, 0–4, blur of the whole picture
+    weave: 0, // 0–0.005, share of the screen the frame wanders, like film in a projector gate
+    flicker: 0, // 0–0.2, brightness change from one film frame to the next
+    monochrome: 0, // 0–1, 1 = black and white
+    monoFilter: "#ffffff", // colour of the filter for black and white (yellow or red darkens blue sky and sea)
+    colourBleed: 0, // px, 0–16, colour trailing sideways, as on video tape
+    smear: 0, // px, 0–24, the whole picture trailing sideways, as on an old TV camera tube
+    scanLines: 0, // 0–1, how dark the gaps between TV lines are
+    scanLineCount: 480, // 100–1080, TV lines down the screen
+    tracking: 0, // 0–1, video tape jitter and a rolling band of snow
+    dust: 0, // 0–1, specks and fibres on the film
     motionBlur: 0.02, // seconds the shutter stays open, 0–0.08
     motionBlurMax: 0.05, // 0–0.2, longest blur as a share of the screen
+  },
+
+  // Film looks: each replaces every lens setting above. "none" uses the lens's.
+  film: {
+    nicknames: true, // the menu shows the looks' nicknames rather than their names
+    look: "none", // none, kodak, sixteen, polaroid, technicolor, vhs or nasaTv: the menu's choice
+    kodak: { // Apollo-era Ektachrome on a Hasselblad: deep blacks, rich blues, fine grain
+      exposure: 0.68, // 0.1–4
+      contrast: 1.5, // 0.5–1.6
+      saturation: 1.45, // 0–2
+      shadowTint: "#000309", // colour of black
+      whiteTint: "#ffe6c2", // colour of white
+      bloom: 0.2, // 0–1
+      bloomThreshold: 0.85, // 0–4
+      bloomSpread: 0.6, // 0–1
+      bloomTint: "#ffcf9a", // colour of the glow
+      chromaticAberration: 0.002, // 0–0.03
+      dispersionSteps: 6, // 3–32
+      vignette: 0.6, // 0–1
+      vignetteSoftness: 0.75, // 0.1–1
+      grain: 0.05, // 0–0.15
+      grainSize: 1.6, // px, 1–4
+      grainColour: 0.5, // 0–1
+      softness: 0.6, // px, 0–4
+      weave: 0, // 0–0.005
+      flicker: 0, // 0–0.2
+      monochrome: 0, // 0–1
+      monoFilter: "#ffffff", // filter colour
+      colourBleed: 0, // px, 0–16
+      smear: 0, // px, 0–24
+      scanLines: 0, // 0–1
+      scanLineCount: 480, // 100–1080
+      tracking: 0, // 0–1
+      dust: 0, // 0–1
+      motionBlur: 0.02, // seconds, 0–0.08
+      motionBlurMax: 0.05, // 0–0.2
+    },
+    sixteen: { // 16mm motion picture film: big grain, red halation, gate weave, flicker
+      exposure: 0.6, // 0.1–4
+      contrast: 1.1, // 0.5–1.6
+      saturation: 0.85, // 0–2
+      shadowTint: "#0b0d0a", // colour of black
+      whiteTint: "#f4ecd6", // colour of white
+      bloom: 0.3, // 0–1
+      bloomThreshold: 0.7, // 0–4
+      bloomSpread: 0.85, // 0–1
+      bloomTint: "#ff7a4a", // colour of the glow
+      chromaticAberration: 0.006, // 0–0.03
+      dispersionSteps: 8, // 3–32
+      vignette: 0.6, // 0–1
+      vignetteSoftness: 0.8, // 0.1–1
+      grain: 0.09, // 0–0.15
+      grainSize: 2.2, // px, 1–4
+      grainColour: 0.6, // 0–1
+      softness: 1.2, // px, 0–4
+      weave: 0.0015, // 0–0.005
+      flicker: 0.04, // 0–0.2
+      monochrome: 0, // 0–1
+      monoFilter: "#ffffff", // filter colour
+      colourBleed: 0, // px, 0–16
+      smear: 0, // px, 0–24
+      scanLines: 0, // 0–1
+      scanLineCount: 480, // 100–1080
+      tracking: 0, // 0–1
+      dust: 0, // 0–1
+      motionBlur: 0.04, // seconds, 0–0.08
+      motionBlurMax: 0.08, // 0–0.2
+    },
+    polaroid: { // instant film: soft, faded cyan blacks, warm highlights
+      exposure: 0.7, // 0.1–4
+      contrast: 0.85, // 0.5–1.6
+      saturation: 0.8, // 0–2
+      shadowTint: "#1a2226", // colour of black
+      whiteTint: "#fff0cf", // colour of white
+      bloom: 0.25, // 0–1
+      bloomThreshold: 0.8, // 0–4
+      bloomSpread: 0.9, // 0–1
+      bloomTint: "#ffe0b0", // colour of the glow
+      chromaticAberration: 0.004, // 0–0.03
+      dispersionSteps: 6, // 3–32
+      vignette: 0.55, // 0–1
+      vignetteSoftness: 0.9, // 0.1–1
+      grain: 0.035, // 0–0.15
+      grainSize: 1.5, // px, 1–4
+      grainColour: 0.3, // 0–1
+      softness: 1.5, // px, 0–4
+      weave: 0, // 0–0.005
+      flicker: 0, // 0–0.2
+      monochrome: 0, // 0–1
+      monoFilter: "#ffffff", // filter colour
+      colourBleed: 0, // px, 0–16
+      smear: 0, // px, 0–24
+      scanLines: 0, // 0–1
+      scanLineCount: 480, // 100–1080
+      tracking: 0, // 0–1
+      dust: 0, // 0–1
+      motionBlur: 0.02, // seconds, 0–0.08
+      motionBlurMax: 0.05, // 0–0.2
+    },
+    technicolor: { // three-strip Technicolor, 1930s–50s: lush reds and cyans, dense blacks
+      exposure: 0.62, // 0.1–4
+      contrast: 1.4, // 0.5–1.6
+      saturation: 1.75, // 0–2
+      shadowTint: "#030205", // colour of black
+      whiteTint: "#fff2dc", // colour of white
+      bloom: 0.2, // 0–1
+      bloomThreshold: 0.85, // 0–4
+      bloomSpread: 0.75, // 0–1
+      bloomTint: "#ffd6b0", // colour of the glow
+      chromaticAberration: 0.002, // 0–0.03
+      dispersionSteps: 6, // 3–32
+      vignette: 0.5, // 0–1
+      vignetteSoftness: 0.8, // 0.1–1
+      grain: 0.035, // 0–0.15
+      grainSize: 1.5, // px, 1–4
+      grainColour: 0.3, // 0–1
+      softness: 0.8, // px, 0–4
+      weave: 0.0006, // 0–0.005
+      flicker: 0.015, // 0–0.2
+      monochrome: 0, // 0–1
+      monoFilter: "#ffffff", // filter colour
+      colourBleed: 0, // px, 0–16
+      smear: 0, // px, 0–24
+      scanLines: 0, // 0–1
+      scanLineCount: 480, // 100–1080
+      tracking: 0, // 0–1
+      dust: 0, // 0–1
+      motionBlur: 0.03, // seconds, 0–0.08
+      motionBlurMax: 0.06, // 0–0.2
+    },
+    vhs: { // VHS camcorder: colour bleeding sideways, tape jitter, soft and bright
+      exposure: 0.66, // 0.1–4
+      contrast: 1.05, // 0.5–1.6
+      saturation: 1.25, // 0–2
+      shadowTint: "#0a0710", // colour of black
+      whiteTint: "#f6f2ff", // colour of white
+      bloom: 0.3, // 0–1
+      bloomThreshold: 0.7, // 0–4
+      bloomSpread: 0.9, // 0–1
+      bloomTint: "#ffffff", // colour of the glow
+      chromaticAberration: 0.004, // 0–0.03
+      dispersionSteps: 6, // 3–32
+      vignette: 0.35, // 0–1
+      vignetteSoftness: 0.9, // 0.1–1
+      grain: 0.04, // 0–0.15
+      grainSize: 1, // px, 1–4
+      grainColour: 0.8, // 0–1
+      softness: 1.4, // px, 0–4
+      weave: 0, // 0–0.005
+      flicker: 0.02, // 0–0.2
+      monochrome: 0, // 0–1
+      monoFilter: "#ffffff", // filter colour
+      colourBleed: 7, // px, 0–16
+      smear: 0, // px, 0–24
+      scanLines: 0.15, // 0–1
+      scanLineCount: 240, // 100–1080
+      tracking: 0,    // 0–1
+      dust: 0, // 0–1
+      motionBlur: 0.04, // seconds, 0–0.08
+      motionBlurMax: 0.08, // 0–0.2
+    },
+    nasaTv: { // Apollo 11's television: black and white, smeared highlights, scan lines
+      exposure: 0.55, // 0.1–4
+      contrast: 1.5, // 0.5–1.6
+      saturation: 1, // 0–2
+      shadowTint: "#080808", // colour of black
+      whiteTint: "#dde3ea", // colour of white
+      bloom: 0.35, // 0–1
+      bloomThreshold: 0.9, // 0–4
+      bloomSpread: 0.9, // 0–1
+      bloomTint: "#ffffff", // colour of the glow
+      chromaticAberration: 0, // 0–0.03
+      dispersionSteps: 6, // 3–32
+      vignette: 0.45, // 0–1
+      vignetteSoftness: 0.85, // 0.1–1
+      grain: 0.06, // 0–0.15
+      grainSize: 1.2, // px, 1–4
+      grainColour: 0, // 0–1
+      softness: 2, // px, 0–4
+      weave: 0, // 0–0.005
+      flicker: 0.05, // 0–0.2
+      monochrome: 1, // 0–1
+      monoFilter: "#ffffff", // filter colour
+      colourBleed: 0, // px, 0–16
+      smear: 10, // px, 0–24
+      scanLines: 0.45, // 0–1
+      scanLineCount: 320, // 100–1080
+      tracking: 0,   // 0–1
+      dust: 0, // 0–1
+      motionBlur: 0.06, // seconds, 0–0.08
+      motionBlurMax: 0.1, // 0–0.2
+    },
   },
 
   performance: {

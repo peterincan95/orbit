@@ -1,5 +1,8 @@
 // The camera's lens and film: motion blur, bloom, then one last pass for
 // chromatic aberration, vignette, exposure, tone mapping, colour and grain.
+//
+// A film look (CONFIG.film.look) replaces every lens setting with its own set;
+// "none" uses CONFIG.lens. Read the settings through activeLens().
 import {
   AdditiveBlending, Color, HalfFloatType, LinearFilter, Matrix4, Vector2, Vector3, WebGLRenderTarget,
   type PerspectiveCamera, type Texture, type WebGLRenderer,
@@ -9,6 +12,22 @@ import { DEG } from "./geo";
 import { Pass } from "./pass";
 
 const BLOOM_LEVELS = 6;
+
+export type LensSettings = typeof CONFIG.lens;
+export const FILMS = ["kodak", "sixteen", "polaroid", "technicolor", "vhs", "nasaTv"] as const;
+
+/** The lens settings in use: the chosen film's, or CONFIG.lens for none. */
+export function activeLens(): LensSettings {
+  const look = CONFIG.film.look as string;
+  const film = (FILMS as readonly string[]).includes(look)
+    ? (CONFIG.film as unknown as Record<string, Partial<LensSettings>>)[look] : null;
+  // A film missing a setting (an older config) falls back to the lens's
+  return film ? { ...CONFIG.lens, ...film } : CONFIG.lens;
+}
+
+/** Smooth noise, -1 to 1, for gate weave and flicker. */
+const wobble = (t: number, seed: number) =>
+  (Math.sin(t * 1.3 + seed) + Math.sin(t * 2.9 + seed * 2.1) * 0.6 + Math.sin(t * 7.1 + seed * 3.7) * 0.3) / 1.9;
 
 const HEAD = /* glsl */ `
 precision highp float;
@@ -99,6 +118,13 @@ uniform float aspect, time;
 uniform vec4 look;           // exposure, contrast, saturation, bloom
 uniform vec4 edges;          // aberration, vignette, vignette softness, grain
 uniform vec3 shadowTint;
+uniform vec3 whiteTint;      // colour of white
+uniform vec3 bloomTint;      // colour of the glow: reddish for film halation
+uniform vec4 film;           // grain size (px), grain colour, softness (px), flicker
+uniform vec2 weave;          // the frame's wander in the gate, share of the screen
+uniform vec4 video;          // scan lines, scan line count, tracking, dust
+uniform vec4 smears;         // colour bleed (px), smear (px), monochrome, film frame number
+uniform vec3 monoFilter;     // colour of the filter in front of black-and-white film
 uniform int dispersionSteps;
 
 // Dispersion: like a lens bending each wavelength by a slightly different
@@ -121,12 +147,60 @@ float hash(vec2 p) {
   q += dot(q, q.yzx + 33.33);
   return fract((q.x + q.y) * q.z);
 }
+float noise(vec2 p) {         // value noise, 0–1: at size 1 it's plain per-pixel noise
+  vec2 i = floor(p), f = fract(p);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float grainAt(vec2 p) {       // -1 to 1, triangular like real grain
+  return noise(p) + noise(p + 71.3) - 1.0;
+}
+float luma(vec3 c) {
+  return dot(c, vec3(0.2126, 0.7152, 0.0722));
+}
+// The average of taps trailing to the left: tape and TV tubes smear sideways
+vec3 trail(vec2 p, float pixels, float texelX) {
+  vec3 sum = vec3(0.0);
+  float weight = 0.0;
+  for (int i = 0; i < 6; i++) {
+    float t = float(i) / 5.0, w = exp(-3.0 * t);
+    sum += texture(source, p - vec2(t * pixels * texelX, 0.0)).rgb * w;
+    weight += w;
+  }
+  return sum / weight;
+}
+// Dust and specks on the film: a few per frame, dark or bright, scattered in cells
+float dustAt(vec2 px, float frame, float amount) {
+  float cell = 64.0, speck = 0.0;
+  vec2 id = floor(px / cell);
+  for (int k = 0; k < 2; k++) {
+    vec2 seed = id + vec2(frame * 17.0 + float(k) * 5.3, frame * 3.1);
+    if (hash(seed) > amount * 0.25) continue;
+    vec2 at = (id + vec2(hash(seed + 1.7), hash(seed + 9.2))) * cell;
+    float size = mix(0.7, 3.5, hash(seed + 4.4) * hash(seed + 2.9));
+    // Stretched a little, so some read as fibres
+    vec2 d = px - at, axis = normalize(vec2(hash(seed + 6.1) - 0.5, hash(seed + 7.3) - 0.5) + 1e-4);
+    float along = dot(d, axis), across = dot(d, vec2(-axis.y, axis.x));
+    float stretch = mix(1.0, 5.0, step(0.8, hash(seed + 3.3)));
+    float mark = 1.0 - smoothstep(size * 0.6, size, length(vec2(along / stretch, across)));
+    speck += mark * (hash(seed + 8.8) > 0.3 ? -1.0 : 1.0);   // mostly dark, some bright
+  }
+  return clamp(speck, -1.0, 1.0);
+}
 void main() {
+  vec2 uv = uv + weave;
+  vec2 texel = 1.0 / vec2(textureSize(source, 0));
+  float frame = smears.w;
+  // Tracking: each line of tape jitters sideways, more in a band that rolls down
+  float line = floor(uv.y * video.y);
+  float band = fract(1.0 - time / 997.0 * 3.0);   // a sweep every 5.5 seconds
+  float inBand = video.z > 0.0 ? smoothstep(0.04, 0.0, abs(uv.y - band)) : 0.0;
+  if (video.z > 0.0) uv.x += ((hash(vec2(line, frame)) - 0.5) * 0.0025 + inBand * 0.012 * (hash(vec2(line, frame + 3.0)) - 0.3)) * video.z;
   vec2 off = uv - 0.5;
   vec2 corner = off * vec2(aspect, 1.0) / length(vec2(aspect, 1.0)) * 2.0;   // length 1 at the corners
   float r2 = dot(corner, corner);
   vec3 light;
-  if (edges.x > 0.0) {
+  if (edges.x > 0.0 || film.z > 0.0) {
     vec2 shift = off * edges.x * r2 * 2.0;
     // Each pixel starts its taps a little further along, which turns steps
     // into a smooth smear (the leftover speckle hides in the grain)
@@ -136,20 +210,48 @@ void main() {
       if (i >= dispersionSteps) break;
       float t = (float(i) + jitter) / n;
       vec3 w = spectrum(t);
-      sum += texture(source, uv + shift * (1.0 - 2.0 * t)).rgb * w;
+      // Softness: the taps also spread over a small disc (a sunflower pattern)
+      float a = (float(i) + jitter) * 2.39996;
+      vec2 soft = vec2(cos(a), sin(a)) * sqrt(t) * film.z * texel;
+      sum += texture(source, uv + shift * (1.0 - 2.0 * t) + soft).rgb * w;
       weight += w;
     }
     light = sum / weight;
   } else light = texture(source, uv).rgb;
-  light += texture(bloomMap, uv).rgb * look.w;
+  // Smear: the whole picture trails sideways, as on an old camera tube
+  if (smears.y > 0.0) light = mix(light, trail(uv, smears.y, texel.x), 0.6);
+  // Colour bleed: the colour trails, the brightness stays sharp (as on tape)
+  if (smears.x > 0.0) {
+    vec3 c = trail(uv, smears.x, texel.x);
+    light = c * (luma(light) / max(luma(c), 1e-4));
+  }
+  light += texture(bloomMap, uv).rgb * look.w * bloomTint;
+  light *= film.w;
   light *= 1.0 - edges.y * smoothstep(1.0 - edges.z, 1.15, sqrt(r2));
   light = filmic(light * look.x);
-  light = max(mix(vec3(dot(light, vec3(0.2126, 0.7152, 0.0722))), light, look.z), 0.0);
+  light = max(mix(vec3(luma(light)), light, look.z), 0.0);
+  // Black and white: brightness as seen through a coloured filter
+  if (smears.z > 0.0) {
+    vec3 w = vec3(0.2126, 0.7152, 0.0722) * monoFilter;
+    light = mix(light, vec3(dot(light, w) / max(w.r + w.g + w.b, 1e-4)), smears.z);
+  }
   vec3 srgb = mix(12.92 * light, 1.055 * pow(max(light, vec3(1e-5)), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, light));
   srgb += (look.y - 1.0) * 2.0 * srgb * (1.0 - srgb) * (2.0 * srgb - 1.0);   // S-curve: black and white stay put
-  srgb = shadowTint + srgb * (1.0 - shadowTint);
-  float g = hash(gl_FragCoord.xy + time) + hash(gl_FragCoord.xy + time + 61.7) - 1.0;
-  srgb += g * (edges.w * (1.0 - 0.6 * dot(srgb, vec3(1.0 / 3.0))) + 1.0 / 255.0);
+  srgb = shadowTint + srgb * (whiteTint - shadowTint);
+  // Scan lines, a set number down the screen whatever its size
+  if (video.x > 0.0) srgb *= 1.0 - video.x * (0.5 + 0.5 * cos(6.28318 * uv.y * video.y));
+  // The tracking band's snow
+  if (inBand > 0.0) srgb = mix(srgb, vec3(hash(gl_FragCoord.xy * 0.37 + frame)), inBand * video.z * 0.5 * step(0.55, hash(vec2(line, frame + 7.0))));
+  if (video.w > 0.0) {
+    float d = dustAt(gl_FragCoord.xy, frame, video.w);
+    srgb = d < 0.0 ? srgb * (1.0 + d * 0.85) : mix(srgb, vec3(1.0), d * 0.8);
+  }
+  // Grain: clumps grain-size pixels across, and partly in colour, like dye clouds
+  vec2 at = gl_FragCoord.xy / max(film.x, 1.0) + floor(time) * vec2(37.1, 11.3);
+  float mono = grainAt(at);
+  vec3 g = mix(vec3(mono), vec3(mono, grainAt(at + 19.7), grainAt(at + 43.1)), film.y);
+  float dither = hash(gl_FragCoord.xy + time) + hash(gl_FragCoord.xy + time + 61.7) - 1.0;
+  srgb += g * edges.w * (1.0 - 0.6 * dot(srgb, vec3(1.0 / 3.0))) + dither / 255.0;
   color = vec4(srgb, 1.0);
 }`;
 
@@ -176,8 +278,11 @@ export class Lens {
   private finish = new Pass(FINISH, {
     source: { value: null }, bloomMap: { value: null }, aspect: { value: 1 }, time: { value: 0 },
     look: { value: [1, 1, 1, 0] }, edges: { value: [0, 0, 1, 0] }, shadowTint: { value: new Vector3() },
-    dispersionSteps: { value: 8 },
+    dispersionSteps: { value: 8 }, whiteTint: { value: new Vector3(1, 1, 1) }, bloomTint: { value: new Vector3(1, 1, 1) },
+    film: { value: [1, 0, 0, 1] }, weave: { value: new Vector2() },
+    video: { value: [0, 480, 0, 0] }, smears: { value: [0, 0, 0, 0] }, monoFilter: { value: new Vector3(1, 1, 1) },
   });
+  private settings: LensSettings = CONFIG.lens;
   private blurSteps = 0;
   private width = 0;
   private height = 0;
@@ -201,14 +306,22 @@ export class Lens {
   }
 
   refresh() {
-    const { lens, performance } = CONFIG;
+    const lens = (this.settings = activeLens()), { performance } = CONFIG;
     this.first.uniforms.threshold.value = lens.bloomThreshold;
     this.up.uniforms.spread.value = lens.bloomSpread;
     this.finish.uniforms.look.value = [lens.exposure, lens.contrast, lens.saturation, lens.bloom];
     this.finish.uniforms.edges.value = [lens.chromaticAberration, lens.vignette, lens.vignetteSoftness, lens.grain];
     this.finish.uniforms.dispersionSteps.value = Math.round(Math.min(32, Math.max(3, lens.dispersionSteps)));
-    const black = new Color(lens.shadowTint).convertLinearToSRGB();
-    this.finish.uniforms.shadowTint.value.set(black.r, black.g, black.b);
+    const srgb = (hex: string, into: Vector3) => {
+      const c = new Color(hex).convertLinearToSRGB();
+      into.set(c.r, c.g, c.b);
+    };
+    srgb(lens.shadowTint, this.finish.uniforms.shadowTint.value);
+    srgb(lens.whiteTint, this.finish.uniforms.whiteTint.value);
+    const filter = new Color(lens.monoFilter);
+    this.finish.uniforms.monoFilter.value.set(filter.r, filter.g, filter.b);
+    const glow = new Color(lens.bloomTint);
+    this.finish.uniforms.bloomTint.value.set(glow.r, glow.g, glow.b);
     this.motion.uniforms.longest.value = lens.motionBlurMax;
     const steps = Math.round(performance.motionBlurSteps);
     if (steps !== this.blurSteps) {
@@ -233,7 +346,8 @@ export class Lens {
       this.motion.render(renderer, this.blurred);
       image = this.blurred.texture;
     }
-    if (CONFIG.lens.bloom > 0) {
+    const lens = this.settings;
+    if (lens.bloom > 0) {
       const texel = (pass: Pass, target: WebGLRenderTarget | null) =>
         pass.uniforms.texel.value.set(1 / (target?.width ?? this.width), 1 / (target?.height ?? this.height));
       this.levels.forEach((level, i) => {
@@ -253,7 +367,21 @@ export class Lens {
     u.source.value = image;
     u.bloomMap.value = this.levels[0].texture;
     u.time.value = (time * 60) % 997;
+    // Gate weave drifts; flicker changes once a frame of film (24 a second)
+    const frame = Math.floor(time * 24);
+    u.weave.value.set(wobble(time, 1) * lens.weave, wobble(time, 5) * lens.weave);
+    const flutter = Math.sin(frame * 12.9898) * 43758.5453;
+    u.film.value = [lens.grainSize, lens.grainColour, lens.softness,
+      1 + lens.flicker * (2 * (flutter - Math.floor(flutter)) - 1)];
+    u.video.value = [lens.scanLines, Math.max(10, lens.scanLineCount), lens.tracking, lens.dust];
+    u.smears.value = [lens.colourBleed, lens.smear, lens.monochrome, frame % 1000];
     this.finish.render(renderer, null);
+  }
+
+  /** Whether the film moves on its own (weave or flicker), so frames must keep coming. */
+  get moving() {
+    const s = this.settings;
+    return s.weave > 0 || s.flicker > 0 || s.tracking > 0 || s.dust > 0;
   }
 
   dispose() {

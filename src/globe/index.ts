@@ -8,7 +8,7 @@ import { Atmosphere } from "./atmosphere";
 import { GlobeControls } from "./controls";
 import { Earth } from "./earth";
 import { sunDirection, toWorld } from "./geo";
-import { Lens } from "./lens";
+import { Lens, activeLens } from "./lens";
 import { AirRaster } from "./raster";
 import { Stars } from "./stars";
 import { GlobeTextures } from "./textures";
@@ -127,7 +127,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   function tick(now: number) {
     frame = 0;
     if (disposed) return;
-    const drifting = CONFIG.clouds.driftSpeed !== 0 && CONFIG.clouds.opacity > 0 && !calm.matches;
+    const drifting = (CONFIG.clouds.driftSpeed !== 0 && CONFIG.clouds.opacity > 0 || lens.moving) && !calm.matches;
     if (!dirty && now - last < 1000 / CONFIG.performance.idleFps - 4) {
       frame = requestAnimationFrame(tick);
       return;
@@ -151,7 +151,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     if (!moving && scale < 1 && now > settleAt) { scale = 1; size(); }
 
     const { velocity } = controls;
-    const open = CONFIG.lens.motionBlur;
+    const open = activeLens().motionBlur;
     const blur = moving && dt > 0 && open > 0 && !calm.matches;
     if (blur) {
       controls.place(shutter, controls.lon - velocity.lon * open, controls.lat - velocity.lat * open,

@@ -34,7 +34,7 @@ npm run dev
 | `src/globe/index.ts` | `createGlobe(canvas)`: the render loop and the public API |
 | `src/globe/earth.ts` | The globe's shader: land, sea, clouds, night, air |
 | `src/globe/atmosphere.ts` | Scattering tables, redrawn only when the air's settings change |
-| `src/globe/lens.ts` | Motion blur, bloom and the final grade |
+| `src/globe/lens.ts` | Motion blur, bloom and the final grade; film looks (`CONFIG.film`) replace every lens setting |
 | `src/globe/controls.ts` | Globe and horizon views, drag to spin, right-drag to turn the horizon, inertia, zoom limits, keyboard |
 | `src/globe/textures.ts` | Preview, base and detail texture loading |
 | `src/globe/raster.ts` | An animated data raster drawn inside the air |

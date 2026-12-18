@@ -9,6 +9,7 @@ const slider = $<HTMLInputElement>("sun");
 const readout = $<HTMLOutputElement>("sun-time");
 const notice = $("notice");
 const menu = $<HTMLSelectElement>("weather");
+const filmMenu = $<HTMLSelectElement>("film");
 const playingRow = $("playing");
 const play = $<HTMLButtonElement>("play");
 const dataTime = $<HTMLOutputElement>("data-time");
@@ -20,6 +21,11 @@ const viewButtons = [...views.querySelectorAll<HTMLButtonElement>("[data-view]")
 
 function applyStrings() {
   document.title = STRINGS.title;
+  // Film looks by nickname or by name
+  const names = CONFIG.film.nicknames ? "nicknames" : "names";
+  for (const option of $<HTMLSelectElement>("film").options) {
+    if (option.value !== "none") option.dataset.copy = `film.${names}.${option.value}`;
+  }
   canvas.setAttribute("aria-label", STRINGS.globeLabel);
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
     const value = element.dataset.copy!.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], STRINGS);
@@ -43,6 +49,13 @@ function start() {
     globe.setHour(slider.valueAsNumber);
     showTime();
   });
+
+  // ---- Film look: replaces every lens setting ----
+  filmMenu.addEventListener("change", () => {
+    CONFIG.film.look = filmMenu.value;
+    globe.refresh();
+  });
+  filmMenu.value = CONFIG.film.look;
 
   // ---- Globe or horizon view ----
   const showView = () => {
@@ -140,6 +153,7 @@ function start() {
       globe.controls.setMode(configMode === "horizon" ? "horizon" : "globe");
       showView();
     }
+    filmMenu.value = CONFIG.film.look;
     shownHour = -1;
     showPlayback();
     weather.refresh();
@@ -171,7 +185,7 @@ function start() {
           "CONFIG.atmosphere.density", "CONFIG.atmosphere.thickness", "CONFIG.atmosphere.rayleighColor",
           "CONFIG.borders.visible", "CONFIG.stars.brightness",
           "CONFIG.weather.show", "CONFIG.playback.speed", "CONFIG.playback.sunFollowsData",
-          "CONFIG.lens.exposure", "CONFIG.lens.bloom", "CONFIG.lens.chromaticAberration", "CONFIG.lens.vignette", "CONFIG.lens.motionBlur",
+          "CONFIG.film.look", "CONFIG.film.nicknames", "CONFIG.lens.exposure", "CONFIG.lens.bloom", "CONFIG.lens.chromaticAberration", "CONFIG.lens.vignette", "CONFIG.lens.motionBlur",
         ],
         camera: {
           label: "Start view",
