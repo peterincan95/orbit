@@ -2,7 +2,7 @@
 //
 // Files go under a version folder and are cached for a year, so after rebuilding the
 // tiles, upload to a new folder and point VITE_TILES_URL in
-// .github/workflows/deploy-pages.yml at it. Several uploads run at once; each is tried
+// .github/workflows/deploy-pages.yml at it. Several uploads run at once (16 by default); each is tried
 // three times. Finished files are listed in .cache/uploaded-<version>.txt, so running it
 // again carries on where it stopped.
 //
@@ -13,6 +13,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync } from
 import { join, relative } from "node:path";
 
 const [bucket, version, parallel = "16"] = process.argv.slice(2);
+// Wrangler from this repo's dev dependencies, run directly: npx in many processes at once crashes
+const WRANGLER = "node_modules/wrangler/bin/wrangler.js";
 if (!bucket || !version) {
   console.error("Usage: node scripts/upload_tiles.mjs <bucket> <version> [parallel]");
   process.exit(1);
@@ -39,10 +41,10 @@ function put(key) {
   const type = types[key.slice(key.lastIndexOf("."))];
   if (!type) throw new Error(`No content type for ${key}`);
   return new Promise((resolve) => {
-    const child = spawn("npx", ["wrangler", "r2", "object", "put", `${bucket}/${version}/${key}`,
+    const child = spawn(process.execPath, [WRANGLER, "r2", "object", "put", `${bucket}/${version}/${key}`,
       "--file", join(source, key), "--remote", "--content-type", type,
       "--cache-control", "public, max-age=31536000, immutable"],
-      { shell: true, stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, WRANGLER_HIDE_BANNER: "true" } });
+      { stdio: ["ignore", "ignore", "pipe"], env: { ...process.env, WRANGLER_HIDE_BANNER: "true" } });
     let error = "";
     child.stderr.on("data", (chunk) => (error += chunk));
     child.on("close", (code) => resolve(code === 0 ? null : error.trim().split("\n").pop()));
