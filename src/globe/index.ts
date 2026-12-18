@@ -9,10 +9,11 @@ import { GlobeControls } from "./controls";
 import { Earth } from "./earth";
 import { sunDirection, toWorld } from "./geo";
 import { Lens, activeLens } from "./lens";
-import { AirRaster } from "./raster";
+import { GroundField } from "./field";
 import { Stars } from "./stars";
 import { Storms } from "./storms";
 import { GlobeTextures } from "./textures";
+import { Wind } from "./wind";
 
 export interface GlobeLayer {
   /** Drawn on the globe: radius 1, placed with toWorld(). Colours are linear light. */
@@ -31,9 +32,12 @@ export function createGlobe(canvas: HTMLCanvasElement) {
 
   const atmosphere = new Atmosphere();
   const textures = new GlobeTextures(renderer, wake);
-  const raster = new AirRaster();
+  const field = new GroundField(wake);
+  const wind = new Wind(field, atmosphere);
   const storms = new Storms(renderer, wake);
-  const earth = new Earth(atmosphere, textures, raster, storms);
+  const earth = new Earth(atmosphere, textures, field, storms);
+  // The clouds' clock waits for the ERA5 hours too, so the two stay together
+  storms.waitFor = (hour) => field.has(hour);
   const stars = new Stars();
   const lens = new Lens();
   const controls = new GlobeControls(canvas, wake);
@@ -121,6 +125,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     renderer.setClearColor(0x000000, 1);
     renderer.clear();
     renderer.render(background, controls.camera);
+    if (wind.visible) renderer.render(wind.scene, controls.camera);
     if (layers.size) renderer.render(foreground, controls.camera);
     lens.render(renderer, controls.camera, earlier, seconds);
     stats.frameMs = performance.now() - started;
@@ -151,6 +156,10 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     for (const step of animations) if (step(seconds, dt)) animating = true;
     // Satellite clouds, lightning and aurora
     if (storms.update(seconds, dt, controls.camera.position, calm.matches)) animating = true;
+    if (earth.lightsFading) animating = true;
+    // ERA5 temperature and wind
+    if (field.update(dt, calm.matches, storms.time)) animating = true;
+    if (wind.update(dt, controls.camera, sun, calm.matches)) animating = true;
     if (textures.detailReady && textures.uniforms.detailFade.value < 1) {
       textures.uniforms.detailFade.value = Math.min(1, textures.uniforms.detailFade.value + dt / 0.6);
       animating = true;
@@ -214,8 +223,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
         wake();
       };
     },
-    /** The data raster drawn inside the atmosphere: setData, setLook, setTime. */
-    raster,
+    /** ERA5 weather, a day keeping time with the clouds: setLook for the temperature's colours. The wind streams read it too. */
+    field,
     /** Runs before each frame. Return true to keep the globe drawing. */
     animate(step: (seconds: number, dt: number) => boolean | void) {
       animations.add(step);
@@ -229,12 +238,13 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     load: () => Promise.all([
       textures.load(),
       CONFIG.clouds.satellite ? storms.load("data/storms/").catch((error) => console.error(error)) : null,
+      field.load("data/era5/").catch((error) => console.error(error)),
     ]),
     /** The satellite clouds' hour, or null before they load */
     get weatherTime() { return storms.time; },
     stats: () => ({
       ...stats, width: canvas.width, height: canvas.height, scale,
-      textureMB: (textures.memory + raster.bytes + storms.bytes) / 1048576, detail: textures.detailReady,
+      textureMB: (textures.memory + field.bytes + storms.bytes) / 1048576, detail: textures.detailReady,
       tiles: Object.fromEntries(textures.streams.map((set) => [set.name, set.count])),
     }),
     /** GPU time of one frame in ms, waiting for it to finish. Blocks the page: for tuning only. */
@@ -258,6 +268,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
       controls.dispose();
       textures.dispose();
       storms.dispose();
+      field.dispose();
+      wind.dispose();
       atmosphere.dispose();
       lens.dispose();
       renderer.dispose();

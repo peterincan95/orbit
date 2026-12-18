@@ -13,6 +13,8 @@
       "CONFIG.menu.hideDelay",
       "CONFIG.performance.anisotropy"
     ],
-    "hidden": []
+    "hidden": [
+      "CONFIG.title.weave"
+    ]
   }
 }

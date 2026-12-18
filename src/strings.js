@@ -20,11 +20,13 @@ export const STRINGS = {
     globe: "Globe view",
   },
 
-  // Not wired to the globe yet
   layers: {
     clouds: "Clouds",
     lightning: "Lightning",
     aurora: "Aurora",
+    lights: "City lights",
+    temperature: "Temperature",
+    wind: "Wind",
   },
 
   // Each look's name is a setting: CONFIG.film.<look>.name
@@ -39,12 +41,5 @@ export const STRINGS = {
     dateLocale: "en-GB",   // how the date reads: "10 Oct"
     orbitPosition: "Orbit position",
     compass: { north: "N", south: "S", east: "E", west: "W" },
-  },
-
-  // Names for the weather data in the dev editor
-  weather: {
-    humidity: "Humidity",
-    temperature: "Temperature",
-    wind: "Wind speed",
   },
 };

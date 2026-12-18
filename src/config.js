@@ -157,6 +157,7 @@ export const CONFIG = {
   },
 
   night: {
+    visible: true, // the city lights, in the Layers menu
     lightsColor: "#ffc64d",
     lightsBrightness: 9, // 0–40
     lightsCore: 1.2, // 0.5–3, higher keeps only the brightest cities
@@ -181,57 +182,35 @@ export const CONFIG = {
     ozone: 1, // 0–4, deepens the blue at twilight
   },
 
-  // Data
-  weather: {
-    show: "none", // humidity, temperature, wind or none: the data on the globe
-  },
-
-  humidity: {
-    colormap: [[0, "#9efdff"], [0.4924, "#3296c8"], [1, "#2f0f3e"]],
-    reverseColormap: true,
-    rampMin: 0,  // kg/m², 0–80
-    rampMax: 80, // kg/m², 0–80
-    scale: "custom",
-    curve: [[0, 0], [0.2484, 0.5076], [1, 1]],                   // the custom scale's curve
-    opacity: 0.75, // 0–1
-    transparentBelow: 0.3, // 0–1, place on the ramp where it fades out
-    opaqueAbove: 0.9, // 0–1, place on the ramp where it's fully shown
-    height: 0.004, // Earth radii, 0–0.02
-    glow: 0.41, // 0–1, light of its own on the night side
-  },
-
+  // Data: one hour of ERA5, 10 Oct 2024 04:00 UTC (scripts/prep_era5.py)
   temperature: {
-    colormap: "cmocean/balance",
-    reverseColormap: false,
-    rampMin: -40, // °C, -70 to 50
-    rampMax: 40, // °C, -70 to 50
-    scale: "linear",
-    curve: [[0, 0], [1, 1]], // the custom scale's curve
-    opacity: 0.4, // 0–1
-    transparentBelow: 0, // 0–1, place on the ramp where it fades out
-    opaqueAbove: 0, // 0–1, place on the ramp where it's fully shown (0 and 0: shown everywhere)
-    height: 0.0015, // Earth radii, 0–0.02
-    glow: 0.3, // 0–1, light of its own on the night side
+    visible: false, // in the Layers menu
+    colormap: "scm/roma",
+    reverseColormap: true,
+    rampMin: -40, // °C, -60 to 50
+    rampMax: 40, // °C, -60 to 50
+    scale: "custom",
+    curve: [[0, 0], [0.2877, 0.2132], [0.7872, 0.8729], [1, 1]], // the custom scale's curve
+    opacity: 0.93, // 0–1, how much the ramp's colour replaces the ground's
+    brightness: 0.35, // 0–1, the ramp's colours as ground: 1 is as bright as white paper
+    clarity: 0.7, // 0–1, how much the haze thins over it, so its colours read
+    glow: 0.32, // 0–2, its own light, so it shows on the night side
   },
 
   wind: {
-    colormap: "scm/lajolla",
-    reverseColormap: true,
-    rampMin: 0, // m/s, 0–40
-    rampMax: 25, // m/s, 0–40
-    scale: "linear",
-    curve: [[0, 0], [1, 1]], // the custom scale's curve
-    opacity: 0.85, // 0–1
-    transparentBelow: 0.25, // 0–1, place on the ramp where it fades out
-    opaqueAbove: 0.75, // 0–1, place on the ramp where it's fully shown
-    height: 0.002, // Earth radii, 0–0.02
-    glow: 0.3, // 0–1, light of its own on the night side
-  },
-
-  playback: {
-    playing: true,
-    speed: 12.25, // model hours per second, 0.25–24
-    sunFollowsData: false, // move the sun with the data's time
+    visible: false, // in the Layers menu
+    color: "#adebff",
+    brightness: 1.6, // 0–10
+    calmBrightness: 0.12, // 0–1, brightness in still air
+    fullSpeed: 12, // m/s, 1–30, wind at full brightness
+    night: 0.76, // 0–1, brightness on the night side
+    count: 4000, // 0–40000, particles, spread over the screen
+    speed: 0.35, // 0–2, degrees per second for each m/s, when the screen spans 2 Earth radii
+    followZoom: 1, // 0–1.5, how much the speed follows the camera's height (1: the same on screen)
+    trail: 2.75, // seconds, 0.1–4, how much of its path each trail shows
+    lifetime: 5, // seconds, 1–15, a particle's life
+    horizonThinning: 1, // 0–3, fewer particles where the ground is seen edge-on
+    height: 0.0025, // Earth radii, 0–0.02
   },
 
   borders: {
@@ -242,7 +221,7 @@ export const CONFIG = {
 
   stars: {
     brightness: 0,   // 0–3
-    count: 2600, // 0–8000
+    count: 6155, // 0–8000
     size: 1.5, // px, 0.5–5
   },
 
@@ -444,7 +423,7 @@ export const CONFIG = {
       motionBlurMax: 0.08, // 0–0.2
     },
     nasaTv: { // Apollo 11's television: black and white, smeared highlights, scan lines
-      name: "Houston, We Have a Problem", // the name in the menu
+      name: "Reentry",                    // the name in the menu
       exposure: 0.55, // 0.1–4
       contrast: 1.5, // 0.5–1.6
       saturation: 1, // 0–2

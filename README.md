@@ -40,9 +40,10 @@ npm run dev
 | `src/globe/controls.ts` | Globe and horizon views, drag to spin, right-drag to turn the horizon, inertia, zoom limits, keyboard |
 | `src/globe/textures.ts` | Preview, base and detail texture loading |
 | `src/globe/tiles.ts` | Streaming map tiles: which the view needs, the cache, the page table |
-| `src/globe/raster.ts` | An animated data raster drawn inside the air |
+| `src/globe/field.ts` | A day of ERA5 weather, two hours at a time on the GPU, keeping time with the clouds; colours the ground by temperature |
+| `src/globe/wind.ts` | The wind as moving streams: particles and their trails, on the CPU |
 | `src/globe/storms.ts` | Satellite clouds looping a day, lightning, aurora: frames on the GPU, flash scheduling, the shader's uniforms |
-| `src/layers/weather.ts` | The weather layers (humidity, temperature, wind): loads the chosen one's frames, builds its colour table |
+| `src/layers/era5.ts` | Loads the ERA5 hour and builds the temperature's colour table from its ramp |
 | `src/shared/` | Colour ramps, copied from carto-dev-editor |
 
 ## Add data
@@ -65,36 +66,20 @@ const remove = globe.addLayer({
 
 Give each data layer its own object in `CONFIG` and a Symbology entry in `src/main.ts` (see the `carto-dev-editor` skill).
 
-### Data inside the atmosphere
+### Weather: ERA5
 
-For a field that should look like part of the air (humidity, smoke, dust), use `globe.raster` instead of `addLayer`. It's drawn on a shell above the clouds, inside the atmosphere shader: lit by the sun, dark on the night side, hazy towards the edge. One byte per cell, any number of frames, blended smoothly:
+A day of ECMWF's ERA5 reanalysis, hourly, for the same 24 hours as the satellite clouds (9 Oct 2024 18:00 to 10 Oct 17:00 UTC), at 0.25°: air temperature 2 m above the ground, and the wind 10 m up. Both are in the Layers menu, and play with the clouds: the globe keeps two hours on the graphics card and blends them at the clouds' time, fetching the next hour ahead, and the clouds' clock waits at each hour until ERA5 has it too (`storms.waitFor`).
 
-```ts
-globe.raster.setData(bytes, grid, frames);           // grid: width, height, lon0, lat0, lonStep, latStep
-globe.raster.setLook({ table, height, glow, visible });   // table: 256 RGBA entries, one per byte value
-globe.raster.setTime(hours);                         // in frames; wraps, the last frame blending into the first
-globe.animate((seconds, dt) => { ...; return true; });   // keep drawing while it plays
-```
+- **Temperature** colours the ground from its ramp (`CONFIG.temperature`): the ramp's colour replaces the land and sea colour, keeping the relief and the light. `clarity` thins the haze over it so the colours read.
+- **Wind** is drawn as streams (`CONFIG.wind`): particles born at random points on the screen (fewer towards the horizon), carried by the wind, each trailing the places it has been. Their speed follows how much ground the screen spans (`followZoom`), and the air between them and the eye dims them.
 
-`src/layers/weather.ts` is the worked example: it builds the table from the layer's colour ramp, so its Symbology entry (ramp, range, scale, curve, opacity) works with no shader changes.
-
-### Weather
-
-A week of hourly data from NASA GMAO's GEOS-FP model, 10–16 December 2026, averaged from the model's 0.3125° × 0.25° grid to 0.625° × 0.5°. The menu at the top left picks one at a time, or none; only the chosen one is loaded onto the graphics card (35 MB).
-
-| Layer | Model variables | Units | Stored range |
-| --- | --- | --- | --- |
-| Humidity | TQV, total precipitable water vapour | kg/m² | 0 to 80 |
-| Temperature | T2M, air 2 m above the ground | °C | −70 to 50 |
-| Wind speed | U10M and V10M, 10 m above the ground, combined | m/s | 0 to 40 |
-
-Rebuild them, or fetch another week, with:
+`public/data/era5/` (24 hours, 42 MB) is built from Google's public copy of ERA5 (ARCO-ERA5, Zarr; no account), one chunk per variable per hour; with no arguments it takes the clouds' hours from `public/data/storms/meta.json`:
 
 ```powershell
-python -P -u scripts/prep_weather.py humidity,temperature,wind 2026-12-10 7 2
+python -P -u scripts/prep_era5.py
 ```
 
-It reads only the variables it needs from each hourly `tavg1_2d_slv_Nx` file on the NCCS data portal, with range requests: about 2 MB per variable per hour instead of 49 MB a file. It fetches 6 hours at once; more and NASA's server answers 503 (busy). About 40 minutes for three variables. Add a layer in `LAYERS` in the script, a config object and a menu entry.
+About 2 minutes (72 fields, 6 at once; cached in `.cache/era5`). Each hour packs 4 bytes a cell: temperature (−60 to 50 °C), wind east and wind north (−40 to 40 m/s). The globe loads it (`globe.field`); the page sets the look with `globe.field.setLook(table, brightness, clarity, glow)`; the table is 256 sRGB colours and opacities, one per temperature byte, so Symbology edits need no shader changes.
 
 Also on the globe: `setHour(0–24)`, `setTime(date)`, `controls.setView(lon, lat, zoom)`, `refresh()` after changing `CONFIG`, `stats()`, and `measure()` for frame cost in ms.
 
@@ -140,4 +125,4 @@ After rebuilding the tiles:
 1. Upload them to a new version folder: `node scripts/upload_tiles.mjs orbit-data <version>`. This needs a one-time `npx wrangler login`. It runs 16 uploads at once and, if stopped, carries on where it left off.
 2. Point `VITE_TILES_URL` at that folder.
 
-Everything else in `public/` (the base textures, weather and storm data) is in git and goes out with the site.
+Everything else in `public/` (the base textures, ERA5 and storm data) is in git and goes out with the site.

@@ -3,7 +3,7 @@
 import { CONFIG } from "./config.js";
 import { createGlobe } from "./globe";
 import { FILMS } from "./globe/lens";
-import { createWeather, WEATHER, type WeatherId } from "./layers/weather";
+import { createEra5 } from "./layers/era5";
 import { STRINGS } from "./strings.js";
 import { createFilmUi, markFilmText } from "./ui/film";
 import { playIntro } from "./ui/intro";
@@ -53,24 +53,8 @@ function start() {
     return false;
   });
 
-  // ---- Weather data: not in the menu yet, but shown by CONFIG.weather.show ----
-  const weather = createWeather(globe);
-  let hour = 0;   // frames from the first, fractional
-  globe.animate((_, dt) => {
-    const meta = weather.meta;
-    if (!meta) return false;
-    const { playing, speed, sunFollowsData } = CONFIG.playback;
-    const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (playing && !calm) hour = (hour + dt * speed) % meta.frames;
-    globe.raster.setTime(hour);
-    if (sunFollowsData) globe.setTime(new Date(Date.parse(meta.times[0]) + hour * 3600000));
-    return playing && !calm;
-  });
-  const showWeather = (value: string) => {
-    const id = (WEATHER as readonly string[]).includes(value) ? (value as WeatherId) : null;
-    weather.show(id).catch((error) => console.error(error));
-  };
-  showWeather(CONFIG.weather.show);
+  // ---- ERA5 weather: temperature on the ground, wind as streams (Layers menu) ----
+  const era5 = createEra5(globe);
 
   /** The same UTC time of day on another day of the year. */
   const onDay = (time: Date, day: number) => {
@@ -86,7 +70,7 @@ function start() {
 
   // ---- Layers: each checkbox switches one, which fades in or out ----
   const layerBoxes = [...document.querySelectorAll<HTMLInputElement>("#layers-list input[data-layer]")];
-  type LayerId = "clouds" | "lightning" | "aurora";
+  type LayerId = "clouds" | "lightning" | "aurora" | "night" | "temperature" | "wind";
   const showLayers = () => {
     for (const box of layerBoxes) box.checked = CONFIG[box.dataset.layer as LayerId].visible;
     // Lightning lights the clouds: it can't be on without them
@@ -195,7 +179,6 @@ function start() {
 
   let configTime = CONFIG.sun.time;
   let configDay = CONFIG.sun.dayOfYear;
-  let configWeather = CONFIG.weather.show;
   // ---- View: the horizon flies the orbit; the globe view hands the globe to the user ----
   let view: "horizon" | "globe" = CONFIG.view.mode === "globe" ? "globe" : "horizon";
   const viewToggle = $("view-toggle");
@@ -235,10 +218,6 @@ function start() {
     }
     showTimeOfDay();
     showDayOfYear();
-    if (CONFIG.weather.show !== configWeather) {
-      configWeather = CONFIG.weather.show;
-      showWeather(configWeather);
-    }
     // A new path or start flies from there
     const orbit = orbitKey();
     if (orbit !== configOrbit) {
@@ -248,7 +227,7 @@ function start() {
     globe.controls.setMode(view);
     showLooks();
     markFilmText();
-    weather.refresh();
+    era5.refresh();
     globe.refresh();
   };
 
@@ -333,7 +312,7 @@ function start() {
     });
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { __globe: globe, __config: CONFIG, __weather: weather, __title: titleCard });
+    Object.assign(window, { __globe: globe, __config: CONFIG, __era5: era5, __title: titleCard });
     // @ts-ignore: carto-dev-editor is a local JS package without types
     Promise.all([import("carto-dev-editor"), import("./editor-fields")]).then(([{ editor }, { editorFields }]) => {
       editor.register("settings", {
@@ -367,30 +346,58 @@ function start() {
           },
         },
       });
-      // One Symbology layer per weather variable, all with the same properties
-      const units: Record<WeatherId, string> = { humidity: "kg/m²", temperature: "°C", wind: "m/s" };
-      const limits: Record<WeatherId, [number, number]> = { humidity: [0, 80], temperature: [-70, 50], wind: [0, 40] };
+      // ERA5: the temperature's ramp on the ground, the wind's streams
+      const layerShown = (id: "temperature" | "wind") => ({
+        get: () => CONFIG[id].visible,
+        set: (on: boolean) => {
+          CONFIG[id].visible = on;
+          refresh();
+        },
+      });
       editor.register("symbology", {
         refresh,
-        layers: WEATHER.map((id) => ({
-          id,
-          label: STRINGS.weather[id],
-          geometry: "polygon",
-          node: CONFIG[id],
-          visible: { get: () => weather.isShown(id), set: (on: boolean) => weather.setShown(id, on) },
-          props: {
-            colormap: { type: "colormap" },
-            rampMin: { type: "number", min: limits[id][0], max: limits[id][1], step: 0.5, unit: units[id] },
-            rampMax: { type: "number", min: limits[id][0], max: limits[id][1], step: 0.5, unit: units[id] },
-            scale: { type: "scale" },
-            opacity: { type: "opacity" },
-            transparentBelow: { type: "number", min: 0, max: 1, step: 0.01 },
-            opaqueAbove: { type: "number", min: 0, max: 1, step: 0.01 },
-            height: { type: "number", min: 0, max: 0.02, step: 0.0001 },
-            glow: { type: "number", min: 0, max: 1, step: 0.01 },
+        layers: [
+          {
+            id: "temperature",
+            label: STRINGS.layers.temperature,
+            geometry: "polygon",
+            node: CONFIG.temperature,
+            visible: layerShown("temperature"),
+            props: {
+              colormap: { type: "colormap" },
+              rampMin: { type: "number", min: -60, max: 50, step: 0.5, unit: "°C" },
+              rampMax: { type: "number", min: -60, max: 50, step: 0.5, unit: "°C" },
+              scale: { type: "scale" },
+              opacity: { type: "opacity" },
+              brightness: { type: "number", min: 0, max: 1, step: 0.01 },
+              clarity: { type: "number", min: 0, max: 1, step: 0.01 },
+              glow: { type: "number", min: 0, max: 2, step: 0.01 },
+            },
+            own: ["colormap", "rampMin", "rampMax", "scale", "opacity", "brightness", "clarity", "glow"],
           },
-          own: ["colormap", "rampMin", "rampMax", "scale", "opacity", "transparentBelow", "opaqueAbove", "height", "glow"],
-        })),
+          {
+            id: "wind",
+            label: STRINGS.layers.wind,
+            geometry: "line",
+            node: CONFIG.wind,
+            visible: layerShown("wind"),
+            props: {
+              color: { type: "color" },
+              brightness: { type: "number", min: 0, max: 10, step: 0.05 },
+              calmBrightness: { type: "number", min: 0, max: 1, step: 0.01 },
+              fullSpeed: { type: "number", min: 1, max: 30, step: 0.5, unit: "m/s" },
+              night: { type: "number", min: 0, max: 1, step: 0.01 },
+              count: { type: "number", min: 0, max: 40000, step: 500 },
+              speed: { type: "number", min: 0, max: 2, step: 0.01 },
+              followZoom: { type: "number", min: 0, max: 1.5, step: 0.01 },
+              trail: { type: "number", min: 0.1, max: 4, step: 0.05, unit: "s" },
+              lifetime: { type: "number", min: 1, max: 15, step: 0.5, unit: "s" },
+              horizonThinning: { type: "number", min: 0, max: 3, step: 0.05 },
+              height: { type: "number", min: 0, max: 0.02, step: 0.0005 },
+            },
+            own: ["color", "brightness", "calmBrightness", "fullSpeed", "night", "count", "speed", "followZoom", "trail", "lifetime", "horizonThinning", "height"],
+          },
+        ],
       });
       editor.register("performance", {
         stats: () => {
@@ -402,7 +409,7 @@ function start() {
             "Frame, CPU": `${s.frameMs.toFixed(1)} ms`,
             "Texture memory": `${s.textureMB.toFixed(0)} MB`,
             "Detail tiles": s.detail ? "loaded" : "loading",
-            "Weather frames": weather.meta?.frames ?? "none",
+            "ERA5 hours": era5.meta ? era5.meta.frames.length : "loading",
           };
         },
       });

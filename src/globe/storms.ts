@@ -60,6 +60,9 @@ export class Storms {
   private coresFor = -1;
   private disposed = false;
 
+  /** Something else that keeps time with the clouds: they wait at each hour until it has that hour */
+  waitFor: (hour: number) => boolean = () => true;
+
   constructor(private renderer: WebGLRenderer, private wake: () => void) {}
 
   async load(path: string) {
@@ -178,7 +181,7 @@ export class Storms {
     // ---- The clouds' clock: it waits for the next hour to be on the GPU ----
     const k = Math.floor(this.hour);
     const next = (k + 1) % count;
-    const ready = this.slots[k % 2] === k && this.slots[next % 2] === next;
+    const ready = this.slots[k % 2] === k && this.slots[next % 2] === next && this.waitFor(k) && this.waitFor(next);
     if (ready && !calm) {
       const before = this.hour;
       this.hour = (this.hour + dt * clouds.hoursPerSecond) % count;

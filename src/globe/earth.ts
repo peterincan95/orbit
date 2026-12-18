@@ -8,7 +8,7 @@ import { ATMOSPHERE_GLSL, INTEGRATE_GLSL, SUNLIGHT_GLSL, type Atmosphere } from 
 import { DEG } from "./geo";
 import { Pass } from "./pass";
 import { MAX_FLASHES, type Storms } from "./storms";
-import type { AirRaster } from "./raster";
+import type { GroundField } from "./field";
 import type { GlobeTextures } from "./textures";
 
 const FRAGMENT = /* glsl */ `
@@ -48,13 +48,14 @@ uniform vec3 lightsSwitch;   // variation, size (noise frequency on the unit sph
 uniform vec2 airLook;        // brightness, sky light
 uniform vec4 borderLook;     // rgb, opacity
 
-// A data raster inside the air (see raster.ts): two frames blended, then a
-// colour and opacity from a lookup table
-uniform sampler2DArray rasterFrames;
-uniform sampler2D rasterLook;  // 256 × 1: colour and opacity by value
-uniform vec3 rasterFrame;      // layer, next layer, blend
-uniform vec4 rasterShape;      // height, glow, on, unused
-uniform vec4 rasterGrid;       // u scale, u offset, v scale, v offset
+// ERA5 weather (field.ts), hour by hour: r temperature, colouring the ground through a lookup table
+uniform sampler2DArray fieldMap; // two hours
+uniform vec3 fieldFrame;       // layer, next layer, blend
+uniform sampler2D fieldLook;   // 256 × 1: colour and opacity by temperature
+uniform vec4 fieldGrid;        // u scale, u offset, v scale, v offset
+uniform float fieldShown;      // 0–1, the temperature layer as it fades
+uniform vec3 fieldLookOf;      // the ramp's colours as ground, how much they thin the haze, glow at night
+uniform float lightsShown;     // 0–1, the city lights as they fade on and off
 
 // A day of satellite clouds (storms.ts): two hourly infrared frames, blended
 uniform sampler2DArray cloudFrames;
@@ -356,6 +357,18 @@ void main() {
   float depth = 1.0 - seaTexel.r;
   vec3 sea = mix(shallowColor, deepColor, 1.0 - exp(-depth * 3.0 * oceanLook.x)) + photo * oceanLook.y;
   vec3 albedo = min(mix(land, sea, water), vec3(1.0));
+  float tinted = 0.0;
+  vec3 tempColor = vec3(0.0);
+  // Temperature: the ground takes the ramp's colour, keeping its relief and light
+  if (fieldShown > 0.0) {
+    vec2 cell = vec2(p.x * fieldGrid.x + fieldGrid.y, p.y * fieldGrid.z + fieldGrid.w);
+    float value = mix(textureLod(fieldMap, vec3(cell, fieldFrame.x), 0.0).r,
+                      textureLod(fieldMap, vec3(cell, fieldFrame.y), 0.0).r, fieldFrame.z);
+    vec4 look = textureLod(fieldLook, vec2(value * 255.0 / 256.0 + 0.5 / 256.0, 0.5), 0.0);
+    tinted = look.a * fieldShown;
+    tempColor = look.rgb;
+    albedo = mix(albedo, look.rgb * fieldLookOf.x, tinted);
+  }
 
   vec4 reliefTexel = streamMap(textureGrad(reliefMap, p, dx, dy), reliefCache, reliefTiles, p, dx, dy);
   vec2 tilt = vec2(slope(reliefTexel.r), slope(reliefTexel.g)) * landLook.w * (1.0 - water);
@@ -411,6 +424,8 @@ void main() {
   vec3 cityLights = vec3(0.0), cityGlow = vec3(0.0);
   // Moonlight: the eye sees little colour in it, so the surface is half greyed
   surface += mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), 0.6) * nightAmbient;
+  // The temperature's own light, so it shows on the night side
+  surface += tempColor * fieldLookOf.z * tinted * night;
   // City lights don't all come on at once: each place gets its own moment,
   // earlier or later than the smooth dusk line, from regional and local noise
   float switchedOn = night;
@@ -421,6 +436,7 @@ void main() {
     float width = 0.09 * (1.0 - 0.6 * lightsSwitch.x);
     switchedOn = 1.0 - smoothstep(centre - width, centre + width, mu);
   }
+  switchedOn *= lightsShown;
   if (switchedOn > 0.0) {
     float city = pow(max(globeMap(skyMap, skyTiles, vec2(4.0, 2.0), p, dx, dy).r, 1e-6), lightsLook.y);
     float around = textureGrad(skyMap, p, dx * 9.0 + vec2(0.0015, 0.0), dy * 9.0 + vec2(0.0, 0.003)).r;
@@ -481,23 +497,8 @@ void main() {
     if (over > 0.0) surface += auroraGreen * over * auroraLook.y * 0.006 * mix(albedo, vec3(1.0), cloud);
   }
 
-  // ---- Data in the air, above the clouds ----
-  if (rasterShape.z > 0.0) {
-    float layerR = 1.0 + rasterShape.x;
-    vec3 at = (eye + rd * (along - sqrt(layerR * layerR - off2))) / layerR;
-    vec2 q = mapUv(at);
-    vec2 cell = vec2(q.x * rasterGrid.x + rasterGrid.y, q.y * rasterGrid.z + rasterGrid.w);
-    float value = mix(texture(rasterFrames, vec3(cell, rasterFrame.x)).r,
-                      texture(rasterFrames, vec3(cell, rasterFrame.y)).r, rasterFrame.z);
-    vec4 look = texture(rasterLook, vec2(value * 255.0 / 256.0 + 0.5 / 256.0, 0.5));
-    if (look.a > 0.001) {
-      float rmu = dot(at, sun);
-      vec3 rSun = sunlightAt(layerR, rmu) * sunLight * max((rmu + 0.1) / 1.1, 0.0);
-      vec3 lit = look.rgb / PI * (rSun + skyHere) + look.rgb * rasterShape.y;
-      surface = mix(surface, lit, look.a * rasterShape.z);
-    }
-  }
-
+  // The haze over the temperature thinned, so its colours read
+  air *= 1.0 - tinted * fieldLookOf.y;
   color = vec4(min(air + aurora + surface * through, vec3(30000.0)), 0.0);
 }`;
 
@@ -506,8 +507,11 @@ export class Earth {
   private steps = 0;
   private auroraSteps = 0;
   private clock = 0;
+  private lightsShown = 1;
+  /** Whether the city lights are still fading */
+  get lightsFading() { return this.lightsShown !== (CONFIG.night.visible ? 1 : 0); }
 
-  constructor(atmosphere: Atmosphere, private textures: GlobeTextures, raster: AirRaster, storms: Storms) {
+  constructor(atmosphere: Atmosphere, private textures: GlobeTextures, field: GroundField, storms: Storms) {
     this.pass = new Pass(FRAGMENT, {
       ...atmosphere.uniforms,
       ...textures.uniforms,
@@ -522,7 +526,8 @@ export class Earth {
       cloudLook: { value: [1, 0, 1, 1] }, cloudShape: { value: [0, 0, 0, 0] }, cloudColor: { value: new Color() },
       lightsLook: { value: [1, 1, 1, 1] }, lightsColor: { value: new Color() }, lightsSwitch: { value: new Vector3() }, nightAmbient: { value: new Vector3() },
       airLook: { value: new Vector2() }, borderLook: { value: [1, 1, 1, 0] },
-      ...raster.uniforms,
+      ...field.uniforms,
+      lightsShown: { value: 1 },
       ...storms.uniforms,
     }, {
       transparent: true, blending: CustomBlending, blendEquation: AddEquation, blendSrc: OneFactor, blendDst: SrcAlphaFactor,
@@ -575,6 +580,11 @@ export class Earth {
     u.eyeUp.value.setFromMatrixColumn(camera.matrixWorld, 1).multiplyScalar(t);
     u.eyeForward.value.setFromMatrixColumn(camera.matrixWorld, 2).negate();
     u.sun.value.copy(sun);
+    // City lights fade on and off (Layers menu)
+    const k = Math.min(1, dt / Math.max(0.01, CONFIG.layers.fade)), goal = CONFIG.night.visible ? 1 : 0;
+    const was = this.lightsShown;
+    this.lightsShown = Math.abs(goal - was) <= k || dt === 0 ? goal : was + Math.sign(goal - was) * k;
+    u.lightsShown.value = this.lightsShown * this.lightsShown * (3 - 2 * this.lightsShown);
     this.clock = (this.clock + (CONFIG.clouds.driftSpeed * dt) / 360) % 1;
     const { height, shadow, relief } = CONFIG.clouds;
     u.cloudShape.value = [height, shadow, relief, -this.clock];
