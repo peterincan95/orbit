@@ -68,6 +68,9 @@ export const CONFIG = {
     lightsCore: 1.2, // 0.5–3, higher keeps only the brightest cities
     glow: 0.6, // 0–4, light scattered around cities
     cloudBlock: 0.8, // 0–1, how much clouds hide city lights
+    switchVariation: 0.35, // 0–1, how unevenly lights come on along the dusk line (0 = a smooth gradient)
+    switchScale: 18, // 2–80, size of the patches that switch together: higher is smaller
+    switchPatchiness: 0.45, // 0–1, regional (0) to local (1) variation
     ambientColor: "#4f78b8",
     ambient: 0.9, // 0–3, faint light on the night side
   },
@@ -87,12 +90,12 @@ export const CONFIG = {
   // Data
   humidity: {
     visible: true,
-    colormap: "cmocean/matter",
+    colormap: [[0, "#9efdff"], [0.4924, "#3296c8"], [1, "#2f0f3e"]],
     reverseColormap: true,
     rampMin: 0,  // kg/m², 0–80
     rampMax: 80, // kg/m², 0–80
-    scale: "sqrt",
-    curve: [[0, 0], [0.2009, 0.3767], [0.7704, 0.7358], [1, 1]], // the custom scale's curve
+    scale: "custom",
+    curve: [[0, 0], [0.2484, 0.5076], [0.8103, 0.7288], [1, 1]], // the custom scale's curve
     opacity: 0.75, // 0–1
     transparentBelow: 0.3, // 0–1, place on the ramp where it fades out
     opaqueAbove: 0.9, // 0–1, place on the ramp where it's fully shown

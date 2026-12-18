@@ -37,6 +37,7 @@ uniform vec4 cloudShape;     // height, shadow, relief, drift (turns)
 uniform vec3 cloudColor;
 uniform vec4 lightsLook;     // brightness, core, glow, blocked by cloud
 uniform vec3 lightsColor, nightAmbient;
+uniform vec3 lightsSwitch;   // variation, size (noise frequency on the unit sphere), patchiness
 uniform vec2 airLook;        // brightness, sky light
 uniform vec4 borderLook;     // rgb, opacity
 
@@ -73,6 +74,21 @@ vec4 globeMap(sampler2D base, sampler2DArray tiles, vec2 grid, vec2 p, vec2 dx, 
 }
 
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+// Smooth value noise in 3D, 0–1: fixed to the ground, so it has no seam
+float hash3(vec3 p) {
+  p = fract(p * 0.3183099 + 0.1);
+  p *= 17.0;
+  return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float valueNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash3(i), hash3(i + vec3(1, 0, 0)), f.x),
+                 mix(hash3(i + vec3(0, 1, 0)), hash3(i + vec3(1, 1, 0)), f.x), f.y),
+             mix(mix(hash3(i + vec3(0, 0, 1)), hash3(i + vec3(1, 0, 1)), f.x),
+                 mix(hash3(i + vec3(0, 1, 1)), hash3(i + vec3(1, 1, 1)), f.x), f.y), f.z);
+}
 
 float cloudAmount(float raw) {
   return smoothstep(cloudLook.y, cloudLook.y + cloudLook.z, raw);
@@ -195,13 +211,23 @@ void main() {
   vec3 cityGlow = vec3(0.0);
   // Moonlight: the eye sees little colour in it, so the surface is half greyed
   surface += mix(albedo, vec3(dot(albedo, vec3(0.2126, 0.7152, 0.0722))), 0.6) * nightAmbient;
-  if (night > 0.0) {
+  // City lights don't all come on at once: each place gets its own moment,
+  // earlier or later than the smooth dusk line, from regional and local noise
+  float switchedOn = night;
+  if (lightsSwitch.x > 0.0 && mu < 0.2) {
+    vec3 at = n * lightsSwitch.y;
+    float wobble = mix(valueNoise(at), valueNoise(at * 4.3 + 7.1), lightsSwitch.z) - 0.5;
+    float centre = -0.03 + wobble * 0.24 * lightsSwitch.x;
+    float width = 0.09 * (1.0 - 0.6 * lightsSwitch.x);
+    switchedOn = 1.0 - smoothstep(centre - width, centre + width, mu);
+  }
+  if (switchedOn > 0.0) {
     float city = pow(globeMap(skyMap, skyTiles, vec2(4.0, 2.0), p, dx, dy).r, lightsLook.y);
     float around = textureGrad(skyMap, p, dx * 9.0 + vec2(0.0015, 0.0), dy * 9.0 + vec2(0.0, 0.003)).r;
     // Bright cores burn towards white, the outskirts stay amber
     vec3 tone = mix(lightsColor, vec3(1.0, 0.9, 0.75), 0.6 * smoothstep(0.1, 0.9, city));
-    surface += tone * city * lightsLook.x * night;
-    cityGlow = lightsColor * around * lightsLook.x * lightsLook.z * night * 0.35;
+    surface += tone * city * lightsLook.x * switchedOn;
+    cityGlow = lightsColor * around * lightsLook.x * lightsLook.z * switchedOn * 0.35;
     surface += cityGlow;
   }
 
@@ -259,7 +285,7 @@ export class Earth {
       deepColor: { value: new Color() }, shallowColor: { value: new Color() },
       oceanLook: { value: [1, 1, 1, 0.3] }, glintVariation: { value: 0 },
       cloudLook: { value: [1, 0, 1, 1] }, cloudShape: { value: [0, 0, 0, 0] }, cloudColor: { value: new Color() },
-      lightsLook: { value: [1, 1, 1, 1] }, lightsColor: { value: new Color() }, nightAmbient: { value: new Vector3() },
+      lightsLook: { value: [1, 1, 1, 1] }, lightsColor: { value: new Color() }, lightsSwitch: { value: new Vector3() }, nightAmbient: { value: new Vector3() },
       airLook: { value: new Vector2() }, borderLook: { value: [1, 1, 1, 0] },
       ...raster.uniforms,
     }, {
@@ -285,6 +311,7 @@ export class Earth {
     u.cloudColor.value.set(clouds.color);
     u.lightsLook.value = [night.lightsBrightness, night.lightsCore, night.glow, night.cloudBlock];
     u.lightsColor.value.set(night.lightsColor);
+    u.lightsSwitch.value.set(night.switchVariation, night.switchScale, night.switchPatchiness);
     const ambient = new Color(night.ambientColor).multiplyScalar(night.ambient);
     u.nightAmbient.value.set(ambient.r, ambient.g, ambient.b);
     u.airLook.value.set(atmosphere.brightness, atmosphere.skyLight);
