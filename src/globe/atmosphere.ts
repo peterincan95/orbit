@@ -120,7 +120,7 @@ ${ATMOSPHERE_GLSL}`;
 const SPHERE = /* glsl */ `
 vec3 sphereDirection(int i, int n) {
   float z = 1.0 - (2.0 * float(i) + 1.0) / float(n);
-  float a = float(i) * 2.39996323, s = sqrt(1.0 - z * z);
+  float a = float(i) * 2.39996323, s = sqrt(max(1.0 - z * z, 0.0));
   return vec3(s * cos(a), s * sin(a), z);
 }
 // Distance to the ground, or to the top of the air if the ray misses it
@@ -157,7 +157,10 @@ void main() {
   vec2 x = (gl_FragCoord.xy - 0.5) / 31.0;
   float mu = x.x * 2.0 - 1.0;
   vec3 p = vec3(0.0, 0.0, 1.0 + max(x.y * (airTop - 1.0), 1e-5));
-  vec3 sun = vec3(sqrt(1.0 - mu * mu), 0.0, mu);
+  // Clamped: on Apple GPUs the division can land a hair past 1, and sqrt of a negative is NaN,
+  // which the table's linear filtering spreads over everywhere the sun is near overhead
+  mu = clamp(mu, -1.0, 1.0);
+  vec3 sun = vec3(sqrt(max(1.0 - mu * mu, 0.0)), 0.0, mu);
   vec3 second = vec3(0.0), share = vec3(0.0);
   const int DIRECTIONS = 64;
   const int STEPS = 20;
@@ -196,7 +199,10 @@ ${SPHERE}
 void main() {
   float mu = (gl_FragCoord.x - 0.5) / 63.0 * 2.0 - 1.0;
   vec3 p = vec3(0.0, 0.0, 1.00001);
-  vec3 sun = vec3(sqrt(1.0 - mu * mu), 0.0, mu);
+  // Clamped: on Apple GPUs the division can land a hair past 1, and sqrt of a negative is NaN,
+  // which the table's linear filtering spreads over everywhere the sun is near overhead
+  mu = clamp(mu, -1.0, 1.0);
+  vec3 sun = vec3(sqrt(max(1.0 - mu * mu, 0.0)), 0.0, mu);
   vec3 total = vec3(0.0);
   const int N = 128;
   for (int i = 0; i < N / 2; i++) {   // the upper half of the sphere
