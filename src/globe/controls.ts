@@ -19,7 +19,10 @@
 // Otherwise it flies its own orbit: a fixed path round the globe (a great circle
 // tilted CONFIG.orbit.inclination to the equator), looking off to one side of the
 // way it's going. A position on the path is in degrees from where it crosses the
-// equator going north. Taking the globe back glides the camera onto the path again.
+// equator going north. Taking the globe back puts the orbit on a new path: one
+// that brings what was in the middle of the globe view to the middle of the
+// ground below the horizon (CONFIG.orbit.centre), heading the way it was, and
+// the camera glides onto it.
 import { PerspectiveCamera, Vector3 } from "three";
 import { CONFIG } from "../config.js";
 import { DEG, toWorld } from "./geo";
@@ -75,11 +78,12 @@ export class GlobeControls {
   private pinch = 0;
   private height = 1;
   private abort = new AbortController();
-  /** Where the orbit is on its path, degrees from the northward equator crossing */
+  /** Where the orbit is on its path, degrees from the northward equator crossing (or from
+   * the path's start, for a path set by returning from the globe view) */
   private orbitAt: number | null = null;
-  /** Still to go to a position asked for (setOrbitTarget): flown off faster than the orbit */
-  private chase = 0;
-  private chaseSpeed = 0;   // degrees per second, on top of the orbit's own
+  /** A path set by returning from the globe view, in place of the one in config: the place
+   * at position 0 and the way it goes there (unit vectors) */
+  private path: { a: Vector3; b: Vector3 } | null = null;
   /** Gliding back onto the path from where the globe view left the camera */
   private returning: { from: Vector3; heading: number; t: number } | null = null;
 
@@ -145,26 +149,27 @@ export class GlobeControls {
 
   /** A place on the orbit's path: where (unit vector) and which way it's going. */
   orbitPose(position: number, at = new Vector3(), way = new Vector3()) {
+    const c = Math.cos(position * DEG), s = Math.sin(position * DEG);
+    if (this.path) {
+      at.copy(this.path.a).multiplyScalar(c).addScaledVector(this.path.b, s);
+      way.copy(this.path.a).multiplyScalar(-s).addScaledVector(this.path.b, c);
+      return { at, way };
+    }
     const o = CONFIG.orbit;
     const node = toWorld(o.node, 0).normalize();
     // In the path's plane: the node, and 90° on from it (up at the inclination, eastwards)
     const q = towards(node, 90).multiplyScalar(Math.cos(o.inclination * DEG)).addScaledVector(UP, Math.sin(o.inclination * DEG));
-    const c = Math.cos(position * DEG), s = Math.sin(position * DEG);
     at.copy(node).multiplyScalar(c).addScaledVector(q, s);
     way.copy(node).multiplyScalar(-s).addScaledVector(q, c);
     return { at, way };
   }
 
-  /** Longitude and latitude of a place on the path. */
-  orbitPlace(position: number) {
-    const { at } = this.orbitPose(position);
-    return { longitude: Math.atan2(at.x, at.z) / DEG, latitude: Math.asin(clamp(at.y, -1, 1)) / DEG };
-  }
-
   /** Puts the camera back at the orbit's start. With CONFIG.orbit.sunrise, the start slides
    * along the path until the horizon ahead has the sun at that angle from overhead. The
    * horizon's distance depends on the window's shape, so this keeps the dawn the same in any. */
-  restartOrbit(from?: { position: number }) {
+  restartOrbit(from?: { position: number; path?: number[] }) {
+    const p = from?.path;
+    this.path = p?.length === 6 ? { a: new Vector3(p[0], p[1], p[2]), b: new Vector3(p[3], p[4], p[5]) } : null;
     let position = from?.position ?? CONFIG.orbit.start;
     if (!from && this.sun && CONFIG.orbit.sunrise > 0) {
       // The horizon's angle round the globe from below the camera
@@ -185,48 +190,56 @@ export class GlobeControls {
       position += best;
     }
     this.orbitAt = ((position % 360) + 360) % 360;
-    this.chase = this.chaseSpeed = 0;
     this.returning = null;
     this.wake();
   }
 
-  /** Where the orbit is now on its path: for saving as its start. */
+  /** Where the orbit is now: for saving, to carry on from (the path too, if it isn't config's;
+   * then only `position` means anything as a start in config) */
   orbitNow() {
     if (this.orbitAt === null) return null;
-    return { position: this.orbitAt };
+    const { a, b } = this.path ?? {};
+    return { position: this.orbitAt, path: a && b ? [a.x, a.y, a.z, b.x, b.y, b.z] : undefined };
   }
 
-  /** Where the orbit is heading for: where it is, plus what's still to fly from setOrbitTarget. */
-  get orbitTarget() {
-    return this.orbitAt === null ? null : (((this.orbitAt + this.chase) % 360) + 360) % 360;
+  /** Whether the orbit flies config's path, so its position is a start config can use */
+  get onConfigPath() {
+    return !this.path;
   }
 
-  /** Sends the orbit to a position on its path: it speeds along the path, the shorter way,
-   * and slows into it (CONFIG.orbit.catchUp), then flies on as before. */
-  setOrbitTarget(position: number) {
-    if (this.orbitAt === null) return;
-    this.chase = ((((position - this.orbitAt) % 360) + 540) % 360) - 180;
-    this.wake();
+  /** The ground at the middle of the view below the horizon (CONFIG.orbit.centre), as an angle
+   * round the globe from below the camera, towards the top of the screen. */
+  private aimAhead() {
+    const { distance, shift } = this.horizonView(this.targetHorizonZoom);
+    const t = Math.tan(CONFIG.view.fieldOfView * DEG / 2);
+    // On screen (-1 bottom, 1 top): from the globe's edge down to the bottom
+    const edge = CONFIG.horizon.position * 2 - 1;
+    const y = edge + (-1 - edge) * clamp(CONFIG.orbit.centre, 0, 1);
+    // The ray there, at an angle up from the line to the globe's centre, meets the ground
+    const up = Math.atan((y - shift) * t);
+    const reach = distance * Math.cos(up) - Math.sqrt(Math.max(1 - (distance * Math.sin(up)) ** 2, 0));
+    return Math.atan2(reach * Math.sin(up), distance - reach * Math.cos(up));
+  }
+
+  /** A new path that brings `target` to the middle of the ground in view, the view turned as
+   * `heading` has it, and the camera's place on it so that it's there once the glide is over. */
+  private pathThrough(target: Vector3, heading: number) {
+    const ahead = this.aimAhead();
+    // The top of the screen points this way along the ground (heading turns it west of north)
+    const up = towards(target, -heading);
+    // Below the camera: that far back from the target
+    const camera = target.clone().multiplyScalar(Math.cos(ahead)).addScaledVector(up, -Math.sin(ahead)).normalize();
+    const upThere = up.clone().multiplyScalar(Math.cos(ahead)).addScaledVector(target, Math.sin(ahead));
+    // It goes the way the view faces, less the look aside
+    const way = towards(camera, bearingOf(camera, upThere) - CONFIG.orbit.look);
+    this.path = { a: camera, b: way.sub(camera.clone().multiplyScalar(way.dot(camera))).normalize() };
+    // Started back by what it flies while the view glides, so it's there when the glide ends
+    this.orbitAt = (((-CONFIG.orbit.speed * CONFIG.horizon.transition) % 360) + 360) % 360;
   }
 
   private flyOrbit(dt: number, calm: boolean) {
     if (this.orbitAt === null) this.restartOrbit();
-    if (calm) {
-      this.orbitAt! += this.chase;
-      this.chase = this.chaseSpeed = 0;
-    } else {
-      // A spring towards the position asked for: speeds up, then slows into it
-      const w = 2 / Math.max(0.05, CONFIG.orbit.catchUp);
-      const t = Math.min(dt, 0.05);
-      this.chaseSpeed += (w * w * this.chase - 2 * w * this.chaseSpeed) * t;
-      let step = this.chaseSpeed * dt;
-      if (Math.abs(this.chase) < 0.02 && Math.abs(this.chaseSpeed) < 0.1) {
-        step = this.chase;
-        this.chaseSpeed = 0;
-      }
-      this.chase -= step;
-      this.orbitAt! += CONFIG.orbit.speed * dt + step;
-    }
+    if (!calm) this.orbitAt! += CONFIG.orbit.speed * dt;
     this.orbitAt = ((this.orbitAt! % 360) + 360) % 360;
     const { at, way } = this.orbitPose(this.orbitAt);
     // The view looks off to the side; a positive heading turns screen-up west of north
@@ -257,12 +270,15 @@ export class GlobeControls {
     return CONFIG.controls.locked && !this.free;
   }
 
-  /** Hands the globe to the user, or takes it back: the camera then glides back onto the
-   * orbit's path, where the orbit was when the user took the globe. */
+  /** Hands the globe to the user, or takes it back: the orbit then takes a new path, bringing
+   * what's in the middle of the globe view to the middle of the ground in view, and the camera
+   * glides onto it. */
   setFree(free: boolean) {
     if (free === this.free) return;
     if (!free && this.orbitAt !== null) {
-      this.returning = { from: toWorld(this.lon, this.lat).normalize(), heading: this.heading, t: 0 };
+      const from = toWorld(this.lon, this.lat).normalize();
+      this.pathThrough(from, this.heading);
+      this.returning = { from, heading: this.heading, t: 0 };
     }
     this.free = free;
     this.dragging = false;
@@ -343,7 +359,7 @@ export class GlobeControls {
     this.place(this.camera, this.lon, this.lat, this.distance);
     return this.dragging || this.spin.lon !== 0 || this.spin.lat !== 0 || this.spin.heading !== 0 || this.blend !== goal
       || this.zoom !== this.targetZoom || this.horizonZoom !== this.targetHorizonZoom
-      || CONFIG.controls.autoRotate !== 0 || (orbiting && (CONFIG.orbit.speed > 0 || this.chase !== 0 || !!this.returning) && !calm);
+      || CONFIG.controls.autoRotate !== 0 || (orbiting && (CONFIG.orbit.speed > 0 || !!this.returning) && !calm);
   }
 
   place(camera: PerspectiveCamera, lon: number, lat: number, distance: number) {

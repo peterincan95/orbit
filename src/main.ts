@@ -23,6 +23,10 @@ function applyStrings() {
   nav.setAttribute("aria-label", STRINGS.menu.label);
   $("menu-toggle").setAttribute("aria-label", STRINGS.menu.label);
   $("restart").setAttribute("aria-label", STRINGS.restart);
+  for (const [id, text] of [["orbit-slower", STRINGS.settings.slower], ["orbit-faster", STRINGS.settings.faster]]) {
+    $(id).setAttribute("aria-label", text);
+    $(id).title = text;
+  }
   $("restart").title = STRINGS.restart;
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
     const value = element.dataset.copy!.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], STRINGS);
@@ -150,32 +154,33 @@ function start() {
     return true;
   });
 
-  // ---- Settings: orbit position. Moving it sends the orbit flying along its path there ----
-  const orbitPosition = $("orbit-position") as HTMLInputElement;
-  const orbitValue = $("orbit-position-value");
-  const degrees = (value: number, positive: string, negative: string) =>
-    `${Math.abs(Math.round(value))}°${value >= 0 ? positive : negative}`;
-  let shownOrbit = "";
-  const showOrbit = () => {
-    const target = globe.controls.orbitTarget;
-    if (target === null) return;
-    // The slider follows the orbit, except while it's held
-    if (!orbitHeld) orbitPosition.value = target.toFixed(1);
-    const { longitude, latitude } = globe.controls.orbitPlace(target);
-    const c = STRINGS.settings.compass;
-    const text = `${degrees(latitude, c.north, c.south)} ${degrees(longitude, c.east, c.west)}`;
-    if (text !== shownOrbit) orbitValue.textContent = shownOrbit = text;
+  // ---- Settings: orbit speed, stepped down and up through CONFIG.orbit.speeds ----
+  const slower = $("orbit-slower") as HTMLButtonElement;
+  const faster = $("orbit-faster") as HTMLButtonElement;
+  const orbitSpeedValue = $("orbit-speed-value");
+  /** The step nearest the speed set */
+  const speedStep = () => {
+    const speeds = CONFIG.orbit.speeds;
+    let step = 0;
+    speeds.forEach((speed, i) => {
+      if (Math.abs(speed - CONFIG.orbit.speed) < Math.abs(speeds[step] - CONFIG.orbit.speed)) step = i;
+    });
+    return step;
   };
-  let orbitHeld = false;
-  orbitPosition.addEventListener("pointerdown", () => (orbitHeld = true));
-  addEventListener("pointerup", () => (orbitHeld = false));
-  orbitPosition.addEventListener("input", () => {
-    globe.controls.setOrbitTarget(Number(orbitPosition.value));
-    showOrbit();
-  });
-  globe.animate(() => {
-    showOrbit();
-  });
+  const showOrbitSpeed = () => {
+    const step = speedStep();
+    slower.disabled = step <= 0;
+    faster.disabled = step >= CONFIG.orbit.speeds.length - 1;
+    orbitSpeedValue.textContent = `${CONFIG.orbit.speed}${STRINGS.settings.degreesPerSecond}`;
+  };
+  const stepSpeed = (by: number) => {
+    const speeds = CONFIG.orbit.speeds;
+    CONFIG.orbit.speed = speeds[Math.min(speeds.length - 1, Math.max(0, speedStep() + by))] ?? CONFIG.orbit.speed;
+    showOrbitSpeed();
+    globe.wake();
+  };
+  slower.addEventListener("click", () => stepSpeed(-1));
+  faster.addEventListener("click", () => stepSpeed(1));
 
   let configTime = CONFIG.sun.time;
   let configDay = CONFIG.sun.dayOfYear;
@@ -218,6 +223,7 @@ function start() {
     }
     showTimeOfDay();
     showDayOfYear();
+    showOrbitSpeed();
     // A new path or start flies from there
     const orbit = orbitKey();
     if (orbit !== configOrbit) {
@@ -234,10 +240,11 @@ function start() {
   globe.setTime(onDay(new Date(CONFIG.sun.time), CONFIG.sun.dayOfYear));
   showTimeOfDay();
   showDayOfYear();
+  showOrbitSpeed();
   // A reload carries on from where the orbit was, without the title (kept for this tab only,
   // so a new visit starts from the beginning)
   const RESUME = "orbit.resume";
-  let resume: { position?: number; hour?: number; day?: number } | null = null;
+  let resume: { position?: number; path?: number[]; hour?: number; day?: number; speed?: number } | null = null;
   try {
     resume = JSON.parse(sessionStorage.getItem(RESUME) ?? "null");
   } catch {
@@ -248,7 +255,7 @@ function start() {
     if (restarting) return;
     const now = globe.controls.orbitNow();
     const time = globe.time;
-    if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, hour: time.getUTCHours() + time.getUTCMinutes() / 60, day: dayOf(time) }));
+    if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, hour: time.getUTCHours() + time.getUTCMinutes() / 60, day: dayOf(time), speed: CONFIG.orbit.speed }));
   };
 
   // ---- Restart: fades to black and loads again from the beginning, opening and all ----
@@ -294,8 +301,14 @@ function start() {
         globe.setHour(resume.hour);
         showTimeOfDay();
       }
+      if (resume?.speed != null) {
+        CONFIG.orbit.speed = resume.speed;
+        // (onto a step, should the steps have changed since)
+        CONFIG.orbit.speed = CONFIG.orbit.speeds[speedStep()] ?? CONFIG.orbit.speed;
+        showOrbitSpeed();
+      }
       // (one saved before the orbit had a fixed path has no position: it starts afresh)
-      globe.controls.restartOrbit(resume?.position != null ? { position: resume.position } : undefined);
+      globe.controls.restartOrbit(resume?.position != null ? { position: resume.position, path: resume.path } : undefined);
       setInterval(remember, 1000);
       addEventListener("pagehide", remember);
       return playIntro($("veil"), $("title"), !!resume, titleCard);
@@ -319,7 +332,7 @@ function start() {
         refresh,
         fields: editorFields(),
         main: [
-          "CONFIG.orbit.inclination", "CONFIG.orbit.node", "CONFIG.orbit.start", "CONFIG.orbit.look", "CONFIG.orbit.sunrise", "CONFIG.orbit.speed", "CONFIG.orbit.catchUp",
+          "CONFIG.orbit.inclination", "CONFIG.orbit.node", "CONFIG.orbit.start", "CONFIG.orbit.look", "CONFIG.orbit.sunrise", "CONFIG.orbit.speed", "CONFIG.orbit.centre",
           "CONFIG.intro.fadeFromBlack", "CONFIG.intro.titleDelay", "CONFIG.intro.titleHold", "CONFIG.menu.revealZone",
           "CONFIG.title.color", "CONFIG.title.weight", "CONFIG.title.grain", "CONFIG.title.weave", "CONFIG.title.halation", "CONFIG.title.bloom", "CONFIG.title.flicker", "CONFIG.title.dust",
           "CONFIG.horizon.position", "CONFIG.horizon.zoom", "CONFIG.horizon.curved",
@@ -328,7 +341,7 @@ function start() {
           "CONFIG.ocean.deepColor", "CONFIG.ocean.shallowColor", "CONFIG.ocean.glint", "CONFIG.ocean.roughness",
           "CONFIG.layers.fade",
           "CONFIG.clouds.visible", "CONFIG.clouds.opacity", "CONFIG.clouds.clearAt", "CONFIG.clouds.solidAt", "CONFIG.clouds.detail", "CONFIG.clouds.hoursPerSecond", "CONFIG.clouds.shadow",
-          "CONFIG.lightning.visible", "CONFIG.lightning.rate", "CONFIG.lightning.brightness", "CONFIG.lightning.size",
+          "CONFIG.lightning.visible", "CONFIG.lightning.rate", "CONFIG.lightning.brightness", "CONFIG.lightning.size", "CONFIG.lightning.tropics",
           "CONFIG.aurora.visible", "CONFIG.aurora.kp", "CONFIG.aurora.brightness", "CONFIG.aurora.speed",
           "CONFIG.night.lightsColor", "CONFIG.night.lightsBrightness", "CONFIG.night.ambient", "CONFIG.night.switchVariation",
           "CONFIG.atmosphere.density", "CONFIG.atmosphere.thickness", "CONFIG.atmosphere.rayleighColor",
@@ -340,7 +353,8 @@ function start() {
           label: "Orbit start",
           get: () => {
             const now = globe.controls.orbitNow();
-            return now ? {
+            // (a path set by returning from the globe view isn't config's: its position means nothing there)
+            return now && globe.controls.onConfigPath ? {
               "CONFIG.orbit.start": Number(now.position.toFixed(1)),
             } : {};
           },

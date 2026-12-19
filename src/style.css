@@ -406,6 +406,20 @@ body {
   text-align: right;
 }
 
+/* Look: centred on the screen. Its group isn't positioned, so the list hangs from the menu
+   (the whole width, ending just under the headings) rather than from its heading's column,
+   which the touch toggle's room pushes off centre */
+.menu-group[data-group="look"] {
+  position: static;
+}
+
+.menu-group[data-group="look"] .menu-list {
+  right: auto;
+  left: 50%;
+  transform: translateX(-50%);
+  text-align: center;
+}
+
 /* Items slide down into place one after another, and lift away together */
 .menu-list li {
   opacity: 0;
@@ -496,6 +510,70 @@ body {
   cursor: default;
 }
 
+/* A stepper: its name, then the value between buttons that step it down and up */
+.stepper {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.15em;
+  color: var(--ink-soft);
+  transition: color 0.3s;
+}
+
+.stepper:hover,
+.stepper:focus-within {
+  color: var(--ink);
+}
+
+.stepper > span {
+  margin-right: 0.45em;
+}
+
+.stepper output {
+  min-width: 3.4em;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.stepper button {
+  display: grid;
+  place-items: center;
+  width: 1.4em;
+  height: 1.4em;
+  /* The last chevron's edge lines up with the sliders' ends */
+  margin: 0 -0.3em 0 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  transition: opacity 0.2s;
+}
+
+.stepper button:first-of-type {
+  margin: 0;
+}
+
+.stepper button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.stepper button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.stepper svg {
+  width: 0.75em;
+  height: 0.75em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 /* A slider: its name and value on one line, a thin track below */
 .range {
   display: flex;
@@ -580,18 +658,6 @@ body {
   display: none;
 }
 
-@media (max-width: 560px) {
-  .menu {
-    grid-template-columns: 1fr auto 1fr;
-  }
-  .menu-group[data-group="look"] .menu-list {
-    right: auto;
-    left: 50%;
-    transform: translateX(-50%);
-    text-align: center;
-  }
-}
-
 /* Fades stay; nothing slides */
 @media (prefers-reduced-motion: reduce) {
   .menu-list li {
@@ -622,5 +688,14 @@ body {
   .range input::-moz-range-thumb {
     width: 22px;
     height: 22px;
+  }
+  /* Stepper buttons big enough for a finger */
+  .stepper button {
+    width: 44px;
+    height: 44px;
+    margin: -8px -14px -8px 0;
+  }
+  .stepper button:first-of-type {
+    margin: -8px 0;
   }
 }

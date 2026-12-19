@@ -58,6 +58,7 @@ export class Storms {
   private spawnDebt = 0;
   private cumulative: number[] = [];
   private coresFor = -1;
+  private tropicsFor = -1;
   private disposed = false;
 
   /** Something else that keeps time with the clouds: they wait at each hour until it has that hour */
@@ -213,10 +214,15 @@ export class Storms {
     const u = this.uniforms;
     const frame = Math.round(this.hour) % meta.frames.length;
     const cores = meta.cores[frame];
-    if (this.coresFor !== frame) {
+    if (this.coresFor !== frame || this.tropicsFor !== lightning.tropics) {
       this.coresFor = frame;
+      this.tropicsFor = lightning.tropics;
+      // Most lightning is in the tropics: cold tops far from them (Antarctica's in October)
+      // seldom flash. Half as likely at `tropics` degrees, and falling away fast beyond
+      const reach = lightning.tropics;
+      const chance = (lat: number) => (reach > 0 ? Math.pow(0.5, (Math.abs(lat) / reach) ** 4) : 1);
       let sum = 0;
-      this.cumulative = cores.map((core) => (sum += core[2]));
+      this.cumulative = cores.map((core) => (sum += core[2] * chance(core[1])));
     }
     const total = this.cumulative[this.cumulative.length - 1] ?? 0;
     if (this.shown.lightning > 0 && !calm && total > 0) {

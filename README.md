@@ -87,7 +87,7 @@ Also on the globe: `setHour(0–24)`, `setTime(date)`, `controls.setView(lon, la
 
 The clouds are a day of real weather, 9 Oct 2024 18:00 to 10 Oct 2024 17:00 UTC, as Hurricane Milton came ashore in Florida. They come from NOAA's Global Mosaic of Geostationary Satellite Imagery (GMGSI): GOES, Meteosat and Himawari blended hourly, infrared, about 8 km a pixel, 72.7°S to 72.7°N. The shader reads each frame's cloud-top temperature: warmer than `clouds.clearAt` is clear, colder than `clouds.solidAt` is solid, colder is taller. Noise adds detail finer than the data (`clouds.detail`). Near the poles, where the mosaic stops, the still cloud map takes over.
 
-Lightning flashes in the coldest storm tops of each hour (estimated, not lightning data): `scripts/prep_storms.py` lists them on a 0.5° grid and `storms.ts` picks places from that list, several strokes each, `lightning.rate` a second over the whole globe.
+Lightning flashes in the coldest storm tops of each hour (estimated, not lightning data): `scripts/prep_storms.py` lists them on a 0.5° grid and `storms.ts` picks places from that list, several strokes each, `lightning.rate` a second over the whole globe. They're weighted towards the tropics, as real lightning is: half as likely at `lightning.tropics` degrees from the equator, and next to none past about 60°.
 
 The aurora is an oval round each magnetic pole (2024 positions), larger and further south on the night side, its size from `aurora.kp`. The real storm reached Kp 8.7 late on 10 Oct, a day after the clouds; the aurora is shown at that strength throughout. It's drawn as light in the air from about 90 to 420 km up: oxygen green low, red higher.
 

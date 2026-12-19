@@ -43,9 +43,15 @@
             <label for="day-of-year"><span data-copy="settings.dayOfYear"></span><output id="day-of-year-value" for="day-of-year"></output></label>
             <input type="range" id="day-of-year" min="1" max="365" step="1" />
           </li>
-          <li class="range">
-            <label for="orbit-position"><span data-copy="settings.orbitPosition"></span><output id="orbit-position-value" for="orbit-position"></output></label>
-            <input type="range" id="orbit-position" min="0" max="360" step="0.5" />
+          <li class="stepper" role="group" aria-labelledby="orbit-speed-name">
+            <span id="orbit-speed-name" data-copy="settings.orbitSpeed"></span>
+            <button type="button" id="orbit-slower">
+              <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M7.5 2.5 4 6l3.5 3.5" /></svg>
+            </button>
+            <output id="orbit-speed-value" aria-live="polite"></output>
+            <button type="button" id="orbit-faster">
+              <svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M4.5 2.5 8 6l-3.5 3.5" /></svg>
+            </button>
           </li>
         </ul>
       </div>

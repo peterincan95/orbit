@@ -33,15 +33,15 @@ export const CONFIG = {
 
   // The title card, as if printed on old film: its own grain, weave and glow
   title: {
-    color: "#ffc20e",
-    weight: 700, // 400–900
+    color: "#ffcf24",
+    weight: 500, // 400–900
     grain: 0.305, // 0–1
     grainSize: 1.1, // pixels, 0.3–4
     weave: 0,      // share of the screen's height, 0–0.01, how far the frame wanders
     halation: 0.545, // 0–1, the red glow hugging the letters
     halationColor: "#ff3a12",
     halationSize: 0.045, // share of the letters' height, 0–0.3
-    bloom: 0.39, // 0–1, the wide glow round them
+    bloom: 0.245, // 0–1, the wide glow round them
     flicker: 0,    // 0–0.4
     dust: 0,    // 0–1, the chance of dust on a frame
     fps: 24, // 6–60, film frames per second for grain, weave and dust
@@ -77,8 +77,9 @@ export const CONFIG = {
     start: 60, // degrees, 0–360, where on the path it starts, from that crossing
     look: 0, // degrees, -180 to 180, where it looks, from the way it's going (0 = ahead, 90 = to the right)
     sunrise: 79, // degrees, 0–120, the sun's angle from overhead at the horizon ahead at the start; more is darker (0 = start where set)
-    speed: 0.36, // degrees of arc per second, 0–3 (0 = still)
-    catchUp: 0.5, // seconds, 0.2–4, about how long it takes to fly to a position set with the slider
+    speed: 0.5, // degrees of arc per second, 0–10 (0 = still): set by the Settings stepper, one of speeds
+    speeds: [0.5, 1.5, 3], // degrees per second, the Settings stepper's steps, slowest first
+    centre: 0.5, // 0–1, where the globe view's middle lands on returning to the orbit: from the horizon (0) to the bottom of the screen (1)
   },
 
   sun: {
@@ -144,6 +145,7 @@ export const CONFIG = {
     brightness: 14, // 0–40
     size: 0.006, // Earth radii, 0.001–0.03, the glow round a flash (0.006 is about 40 km)
     decay: 0.03, // seconds, 0.02–0.3, how fast each stroke fades
+    tropics: 35, // degrees of latitude, 0–90, where storms flash half as often as at the equator, falling off fast beyond (0 = the same everywhere)
     color: "#b4c4fe",
   },
 
