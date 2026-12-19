@@ -522,7 +522,8 @@ body {
 
 .range input {
   appearance: none;
-  width: 9em;
+  width: 15em;
+  max-width: 70vw;
   height: 1.1em;
   margin: 0 0 0.3em;
   background: transparent;
@@ -595,5 +596,31 @@ body {
 @media (prefers-reduced-motion: reduce) {
   .menu-list li {
     transform: none !important;
+  }
+}
+
+@media (hover: none) {
+  /* Bigger targets for fingers: each layer's whole row taps, the sliders a tall strip with a larger handle */
+  .check {
+    gap: 0.5em;
+    padding-block: 10px;
+  }
+  .check input {
+    width: 0.9em;
+    height: 0.9em;
+  }
+  .range input {
+    height: 40px;
+    margin: -6px 0 0;
+    touch-action: none;
+  }
+  .range input::-webkit-slider-thumb {
+    width: 22px;
+    height: 22px;
+    margin-top: calc(0.75px - 11px);
+  }
+  .range input::-moz-range-thumb {
+    width: 22px;
+    height: 22px;
   }
 }
