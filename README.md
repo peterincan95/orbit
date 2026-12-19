@@ -71,7 +71,7 @@ Give each data layer its own object in `CONFIG` and a Symbology entry in `src/ma
 A day of ECMWF's ERA5 reanalysis, hourly, for the same 24 hours as the satellite clouds (9 Oct 2024 18:00 to 10 Oct 17:00 UTC), at 0.25°: air temperature 2 m above the ground, and the wind 10 m up. Both are in the Layers menu, and play with the clouds: the globe keeps two hours on the graphics card and blends them at the clouds' time, fetching the next hour ahead, and the clouds' clock waits at each hour until ERA5 has it too (`storms.waitFor`).
 
 - **Temperature** colours the ground from its ramp (`CONFIG.temperature`): the ramp's colour replaces the land and sea colour, keeping the relief and the light. `clarity` thins the haze over it so the colours read.
-- **Wind** is drawn as streams (`CONFIG.wind`): particles born at random points on the screen (fewer towards the horizon), carried by the wind, each trailing the places it has been. Their speed follows how much ground the screen spans (`followZoom`), and the air between them and the eye dims them.
+- **Wind** is drawn as streams (`CONFIG.wind`): particles born at random points on the screen (fewer towards the horizon), carried by the wind, each trailing the places it has been. Their speed follows how much ground the screen spans (`followZoom`), and the air between them and the eye dims them. While they're up the scene is drawn with MSAA (`antialias` samples) to smooth them.
 
 `public/data/era5/` (24 hours, 42 MB) is built from Google's public copy of ERA5 (ARCO-ERA5, Zarr; no account), one chunk per variable per hour; with no arguments it takes the clouds' hours from `public/data/storms/meta.json`:
 

@@ -394,8 +394,9 @@ function start() {
               lifetime: { type: "number", min: 1, max: 15, step: 0.5, unit: "s" },
               horizonThinning: { type: "number", min: 0, max: 3, step: 0.05 },
               height: { type: "number", min: 0, max: 0.02, step: 0.0005 },
+              antialias: { type: "number", min: 0, max: 8, step: 1 },
             },
-            own: ["color", "brightness", "calmBrightness", "fullSpeed", "night", "count", "speed", "followZoom", "trail", "lifetime", "horizonThinning", "height"],
+            own: ["color", "brightness", "calmBrightness", "fullSpeed", "night", "count", "speed", "followZoom", "trail", "lifetime", "horizonThinning", "height", "antialias"],
           },
         ],
       });

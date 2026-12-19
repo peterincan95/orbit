@@ -211,6 +211,7 @@ export const CONFIG = {
     lifetime: 5, // seconds, 1–15, a particle's life
     horizonThinning: 1, // 0–3, fewer particles where the ground is seen edge-on
     height: 0.0025, // Earth radii, 0–0.02
+    antialias: 4, // samples per pixel, 0–8, smoothing the lines (0: off)
   },
 
   borders: {

@@ -121,6 +121,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     renderer.info.reset();
     atmosphere.update(renderer);
     earth.update(controls.camera, sun, dt);
+    // Smooth edges for data layers and the wind's lines (MSAA), only while they're up
+    lens.setSamples(layers.size ? 4 : wind.visible ? Math.round(CONFIG.wind.antialias) : 0);
     renderer.setRenderTarget(lens.scene);
     renderer.setClearColor(0x000000, 1);
     renderer.clear();
@@ -214,12 +216,10 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     addLayer(layer: GlobeLayer) {
       layers.add(layer);
       foreground.add(layer.object);
-      lens.setSamples(4);
       wake();
       return () => {
         layers.delete(layer);
         foreground.remove(layer.object);
-        if (!layers.size) lens.setSamples(0);
         wake();
       };
     },
