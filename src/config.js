@@ -238,9 +238,9 @@ export const CONFIG = {
     bloomThreshold: 0.9, // 0–4
     bloomSpread: 0.75, // 0–1
     bloomTint: "#ffffff", // colour of the glow (reddish for film halation)
-    chromaticAberration: 0.01,    // 0–0.03, share of the screen: how far the colours smear at the corners
+    chromaticAberration: 0,       // 0–0.03, share of the screen: how far the colours smear at the corners
     dispersionSteps: 8, // 3–32, taps along the smear: more is smoother and slower
-    vignette: 0.35, // 0–1
+    vignette: 0,    // 0–1
     vignetteSoftness: 0.65, // 0.1–1
     grain: 0.018, // 0–0.15
     grainSize: 1, // px, 1–4, size of the grain's clumps
