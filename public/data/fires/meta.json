@@ -1,0 +1,10 @@
+{
+ "source": "NASA FIRMS, VIIRS S-NPP 375 m, vegetation fires",
+ "day": "2023-06-22",
+ "count": 69635,
+ "frp": {
+  "median": 5.57,
+  "p99": 175.41,
+  "max": 1058.46
+ }
+}

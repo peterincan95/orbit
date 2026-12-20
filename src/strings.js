@@ -25,8 +25,10 @@ export const STRINGS = {
     lightning: "Lightning",
     aurora: "Aurora",
     lights: "City lights",
-    temperature: "Temperature",
     wind: "Wind",
+    currents: "Ocean currents",
+    plankton: "Plankton",
+    fires: "Wildfires",
   },
 
   // Each look's name is a setting: CONFIG.film.<look>.name

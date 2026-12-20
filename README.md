@@ -40,10 +40,14 @@ npm run dev
 | `src/globe/controls.ts` | Globe and horizon views, drag to spin, right-drag to turn the horizon, inertia, zoom limits, keyboard |
 | `src/globe/textures.ts` | Preview, base and detail texture loading |
 | `src/globe/tiles.ts` | Streaming map tiles: which the view needs, the cache, the page table |
-| `src/globe/field.ts` | A day of ERA5 weather, two hours at a time on the GPU, keeping time with the clouds; colours the ground by temperature |
-| `src/globe/wind.ts` | The wind as moving streams: particles and their trails, on the CPU |
+| `src/globe/field.ts` | A day of ERA5 wind, two hours at a time on the CPU, keeping time with the clouds; the `Flow` the streams read |
+| `src/globe/streams.ts` | A flow as moving streams (the wind, the ocean currents): particles and their trails, on the CPU |
+| `src/globe/currents.ts` | The ocean's surface currents, a `Flow` with no value on land |
+| `src/globe/plankton.ts` | Chlorophyll on the GPU; the earth shader colours the sea by it and makes the blooms glow |
+| `src/globe/fires.ts` | Wildfire hotspots as glowing points |
+| `src/globe/cloud-cover.ts` | How much the clouds hide a point on the ground, for layers drawn after the globe (fires, currents) |
 | `src/globe/storms.ts` | Satellite clouds looping a day, lightning, aurora: frames on the GPU, flash scheduling, the shader's uniforms |
-| `src/layers/era5.ts` | Loads the ERA5 hour and builds the temperature's colour table from its ramp |
+| `src/layers/ocean-fires.ts` | Builds the plankton's colour table and the fires' colours and sizes from their ramps |
 | `src/shared/` | Colour ramps, copied from carto-dev-editor |
 
 ## Add data
@@ -68,18 +72,42 @@ Give each data layer its own object in `CONFIG` and a Symbology entry in `src/ma
 
 ### Weather: ERA5
 
-A day of ECMWF's ERA5 reanalysis, hourly, for the same 24 hours as the satellite clouds (9 Oct 2024 18:00 to 10 Oct 17:00 UTC), at 0.25°: air temperature 2 m above the ground, and the wind 10 m up. Both are in the Layers menu, and play with the clouds: the globe keeps two hours on the graphics card and blends them at the clouds' time, fetching the next hour ahead, and the clouds' clock waits at each hour until ERA5 has it too (`storms.waitFor`).
+A day of ECMWF's ERA5 reanalysis, hourly, for the same 24 hours as the satellite clouds (9 Oct 2024 18:00 to 10 Oct 17:00 UTC), at 0.25°: the wind 10 m up. It's in the Layers menu, and plays with the clouds: the globe keeps two hours and blends them at the clouds' time, fetching the next hour ahead, and the clouds' clock waits at each hour until ERA5 has it too (`storms.waitFor`).
 
-- **Temperature** colours the ground from its ramp (`CONFIG.temperature`): the ramp's colour replaces the land and sea colour, keeping the relief and the light. `clarity` thins the haze over it so the colours read.
 - **Wind** is drawn as streams (`CONFIG.wind`): particles born at random points on the screen (fewer towards the horizon), carried by the wind, each trailing the places it has been. Their speed follows how much ground the screen spans (`followZoom`), and the air between them and the eye dims them. While they're up the scene is drawn with MSAA (`antialias` samples) to smooth them.
 
-`public/data/era5/` (24 hours, 42 MB) is built from Google's public copy of ERA5 (ARCO-ERA5, Zarr; no account), one chunk per variable per hour; with no arguments it takes the clouds' hours from `public/data/storms/meta.json`:
+`public/data/era5/` (24 hours, 24 MB) is built from Google's public copy of ERA5 (ARCO-ERA5, Zarr; no account), one chunk per variable per hour; with no arguments it takes the clouds' hours from `public/data/storms/meta.json`:
 
 ```powershell
 python -P -u scripts/prep_era5.py
 ```
 
-About 2 minutes (72 fields, 6 at once; cached in `.cache/era5`). Each hour packs 4 bytes a cell: temperature (−60 to 50 °C), wind east and wind north (−40 to 40 m/s). The globe loads it (`globe.field`); the page sets the look with `globe.field.setLook(table, brightness, clarity, glow)`; the table is 256 sRGB colours and opacities, one per temperature byte, so Symbology edits need no shader changes.
+About 2 minutes (48 fields, 6 at once; cached in `.cache/era5`). Each hour packs 2 bytes a cell: wind east and wind north (−40 to 40 m/s). The globe loads it (`globe.field`).
+
+### Ocean: currents and plankton
+
+Both from the Copernicus Marine Service's global analysis and forecast models, the daily mean for 10 Oct 2024 (the clouds' day), on ERA5's 0.25° grid, and in the Layers menu. Each loads the first time it's switched on.
+
+- **Ocean currents** (`CONFIG.currents`, GLOBAL_ANALYSISFORECAST_PHY_001_024, uo and vo at the surface): streams like the wind's, with their own settings. Particles are born only on the sea, and fade out and are born again on reaching the coast. Unlike the wind they're under the clouds, hidden by how thick they are like the city lights (`src/globe/cloud-cover.ts`, which reads the earth shader's cloud uniforms where the line of sight crosses the cloud layer).
+- **Plankton** (`CONFIG.plankton`, GLOBAL_ANALYSISFORECAST_BGC_001_028, surface chlorophyll): the ramp's colour replaces the sea's, and the blooms give their own light (`glow`, `night`), under the clouds. A 256-entry table (`globe.plankton.setLook`), so Symbology edits need no shader changes; it shares the texture slots the temperature layer had.
+
+Needs a free Copernicus Marine account; sign in once, then build both (`public/data/currents`, 1.9 MB; `public/data/plankton`, 0.4 MB; downloads cached in `.cache/ocean`):
+
+```powershell
+python -c "import copernicusmarine; copernicusmarine.login()"
+```
+
+```powershell
+python -P -u scripts/prep_ocean.py
+```
+
+### Wildfires
+
+NASA FIRMS hotspots (VIIRS on Suomi NPP, 375 m, vegetation fires only) for 22 Jun 2023, the busiest June day of Canada's record season, for the whole globe: glowing points coloured and sized by fire radiative power on a blackbody ramp (`CONFIG.fires`), flickering, under the clouds like the city lights (thin cloud dims them by `night.cloudBlock`, deep cloud hides them), dimmed by the air and where they crowd at the globe's edge. `public/data/fires` (70,000 fires, 0.4 MB), from FIRMS's public yearly archive (385 MB into `.cache/firms`, no key); pass a date to pick another day of 2023:
+
+```powershell
+python -P -u scripts/prep_fires.py
+```
 
 Also on the globe: `setHour(0–24)`, `setTime(date)`, `controls.setView(lon, lat, zoom)`, `refresh()` after changing `CONFIG`, `stats()`, and `measure()` for frame cost in ms.
 

@@ -1,0 +1,13 @@
+{
+ "source": "Copernicus Marine, Global Ocean Physics Analysis and Forecast (daily mean, surface)",
+ "day": "2024-10-10",
+ "width": 1440,
+ "height": 720,
+ "lon0": -179.875,
+ "lat0": 89.875,
+ "lonStep": 0.25,
+ "latStep": -0.25,
+ "units": "mm/s",
+ "fastest": 2.4238366712909407,
+ "p99": 0.9114621748020283
+}

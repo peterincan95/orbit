@@ -141,10 +141,10 @@ export const CONFIG = {
 
   lightning: {
     visible: true,
-    rate: 77,  // flashes per second over the whole globe, 0–400 (the real Earth has about 45)
+    rate: 45,  // flashes per second over the whole globe, 0–400 (the real Earth has about 45)
     brightness: 14, // 0–40
-    size: 0.006, // Earth radii, 0.001–0.03, the glow round a flash (0.006 is about 40 km)
-    decay: 0.03, // seconds, 0.02–0.3, how fast each stroke fades
+    size: 0.0108, // Earth radii, 0.001–0.03, the glow round a flash (0.006 is about 40 km)
+    decay: 0.028, // seconds, 0.02–0.3, how fast each stroke fades
     tropics: 35, // degrees of latitude, 0–90, where storms flash half as often as at the equator, falling off fast beyond (0 = the same everywhere)
     color: "#b4c4fe",
   },
@@ -184,21 +184,7 @@ export const CONFIG = {
     ozone: 1, // 0–4, deepens the blue at twilight
   },
 
-  // Data: one hour of ERA5, 10 Oct 2024 04:00 UTC (scripts/prep_era5.py)
-  temperature: {
-    visible: false, // in the Layers menu
-    colormap: "scm/roma",
-    reverseColormap: true,
-    rampMin: -40, // °C, -60 to 50
-    rampMax: 40, // °C, -60 to 50
-    scale: "custom",
-    curve: [[0, 0], [0.2877, 0.2132], [0.7872, 0.8729], [1, 1]], // the custom scale's curve
-    opacity: 0.93, // 0–1, how much the ramp's colour replaces the ground's
-    brightness: 0.35, // 0–1, the ramp's colours as ground: 1 is as bright as white paper
-    clarity: 0.7, // 0–1, how much the haze thins over it, so its colours read
-    glow: 0.32, // 0–2, its own light, so it shows on the night side
-  },
-
+  // Data: a day of ERA5 wind, keeping time with the clouds (scripts/prep_era5.py)
   wind: {
     visible: false, // in the Layers menu
     color: "#adebff",
@@ -214,6 +200,57 @@ export const CONFIG = {
     horizonThinning: 1, // 0–3, fewer particles where the ground is seen edge-on
     height: 0.0025, // Earth radii, 0–0.02
     antialias: 4, // samples per pixel, 0–8, smoothing the lines (0: off)
+  },
+
+  // Ocean surface currents, 10 Oct 2024 daily mean (scripts/prep_ocean.py): streams like the wind's
+  currents: {
+    visible: false, // in the Layers menu
+    color: "#8f93ff",
+    brightness: 1.6, // 0–10
+    calmBrightness: 0.15, // 0–1, brightness in still water
+    fullSpeed: 0.8, // m/s, 0.1–3, current at full brightness
+    night: 0.76, // 0–1, brightness on the night side
+    count: 4000, // 0–40000, particles, spread over the screen
+    speed: 3.3, // 0–30, degrees per second for each m/s, when the screen spans 2 Earth radii
+    followZoom: 1, // 0–1.5, how much the speed follows the camera's height (1: the same on screen)
+    trail: 3.15, // seconds, 0.1–4, how much of its path each trail shows
+    lifetime: 6, // seconds, 1–15, a particle's life
+    horizonThinning: 1, // 0–3, fewer particles where the sea is seen edge-on
+    height: 0.0005, // Earth radii, 0–0.02
+    antialias: 4, // samples per pixel, 0–8, smoothing the lines (0: off)
+  },
+
+  // Phytoplankton: modelled surface chlorophyll, 10 Oct 2024 (scripts/prep_ocean.py)
+  plankton: {
+    visible: false, // in the Layers menu
+    colormap: [[0, "#10173a"], [0.3, "#1b3a72"], [0.55, "#1f7d9f"], [0.75, "#3cc3c0"], [0.9, "#a6f2d8"], [1, "#f2fff8"]],
+    reverseColormap: false,
+    rampMin: 0.05, // mg/m³, 0.01–20
+    rampMax: 7.24, // mg/m³, 0.01–20
+    scale: "log",
+    curve: [[0, 0], [0.2602, 0.7424], [1, 1]], // the custom scale's curve
+    opacity: 1, // 0–1, how much the ramp's colour replaces the sea's
+    brightness: 0.4, // 0–1, the ramp's colours as sea: 1 is as bright as white paper
+    glow: 6.2, // 0–10, the blooms' own light
+    night: 1.62, // 0–2, the glow on the night side, against the day's
+    clarity: 0.72, // 0–1, how much the haze thins over it, so its colours read
+  },
+
+  // Wildfire hotspots: NASA FIRMS VIIRS, 22 Jun 2023 (scripts/prep_fires.py)
+  fires: {
+    visible: false, // in the Layers menu
+    colormap: [[0, "#4a0600"], [0.3, "#b31b00"], [0.6, "#ff5a00"], [0.85, "#ffa53a"], [1, "#fff1c9"]],
+    reverseColormap: false,
+    rampMin: 1, // MW of fire radiative power, 0.1–1000
+    rampMax: 878.1, // MW, 0.1–1000
+    scale: "log",
+    curve: [[0, 0], [1, 1]], // the custom scale's curve
+    brightness: 4, // 0–40
+    size: 1.5, // px, 0.5–12, a fire on the ramp's low end
+    sizeByPower: 1.05, // 0–5, how much bigger the ramp's high end is
+    day: 0.5, // 0–1, brightness on the day side
+    flicker: 0.7,  // 0–1
+    flickerSpeed: 2.9, // 0–10
   },
 
   borders: {

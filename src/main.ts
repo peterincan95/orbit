@@ -3,7 +3,7 @@
 import { CONFIG } from "./config.js";
 import { createGlobe } from "./globe";
 import { FILMS } from "./globe/lens";
-import { createEra5 } from "./layers/era5";
+import { createOceanFires } from "./layers/ocean-fires";
 import { STRINGS } from "./strings.js";
 import { createFilmUi, markFilmText } from "./ui/film";
 import { playIntro } from "./ui/intro";
@@ -57,8 +57,8 @@ function start() {
     return false;
   });
 
-  // ---- ERA5 weather: temperature on the ground, wind as streams (Layers menu) ----
-  const era5 = createEra5(globe);
+  // ---- Plankton and wildfires: their colours from config (Layers menu) ----
+  const oceanFires = createOceanFires(globe);
 
   /** The same UTC time of day on another day of the year. */
   const onDay = (time: Date, day: number) => {
@@ -74,7 +74,7 @@ function start() {
 
   // ---- Layers: each checkbox switches one, which fades in or out ----
   const layerBoxes = [...document.querySelectorAll<HTMLInputElement>("#layers-list input[data-layer]")];
-  type LayerId = "clouds" | "lightning" | "aurora" | "night" | "temperature" | "wind";
+  type LayerId = "clouds" | "lightning" | "aurora" | "night" | "wind" | "currents" | "plankton" | "fires";
   const showLayers = () => {
     for (const box of layerBoxes) box.checked = CONFIG[box.dataset.layer as LayerId].visible;
     // Lightning lights the clouds: it can't be on without them
@@ -233,7 +233,7 @@ function start() {
     globe.controls.setMode(view);
     showLooks();
     markFilmText();
-    era5.refresh();
+    oceanFires.refresh();
     globe.refresh();
   };
 
@@ -325,7 +325,7 @@ function start() {
     });
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { __globe: globe, __config: CONFIG, __era5: era5, __title: titleCard });
+    Object.assign(window, { __globe: globe, __config: CONFIG, __oceanFires: oceanFires, __title: titleCard });
     // @ts-ignore: carto-dev-editor is a local JS package without types
     Promise.all([import("carto-dev-editor"), import("./editor-fields")]).then(([{ editor }, { editorFields }]) => {
       editor.register("settings", {
@@ -360,8 +360,8 @@ function start() {
           },
         },
       });
-      // ERA5: the temperature's ramp on the ground, the wind's streams
-      const layerShown = (id: "temperature" | "wind") => ({
+      // The wind's and currents' streams, the plankton's ramp on the sea, the fires' points
+      const layerShown = (id: "wind" | "currents" | "plankton" | "fires") => ({
         get: () => CONFIG[id].visible,
         set: (on: boolean) => {
           CONFIG[id].visible = on;
@@ -371,24 +371,6 @@ function start() {
       editor.register("symbology", {
         refresh,
         layers: [
-          {
-            id: "temperature",
-            label: STRINGS.layers.temperature,
-            geometry: "polygon",
-            node: CONFIG.temperature,
-            visible: layerShown("temperature"),
-            props: {
-              colormap: { type: "colormap" },
-              rampMin: { type: "number", min: -60, max: 50, step: 0.5, unit: "°C" },
-              rampMax: { type: "number", min: -60, max: 50, step: 0.5, unit: "°C" },
-              scale: { type: "scale" },
-              opacity: { type: "opacity" },
-              brightness: { type: "number", min: 0, max: 1, step: 0.01 },
-              clarity: { type: "number", min: 0, max: 1, step: 0.01 },
-              glow: { type: "number", min: 0, max: 2, step: 0.01 },
-            },
-            own: ["colormap", "rampMin", "rampMax", "scale", "opacity", "brightness", "clarity", "glow"],
-          },
           {
             id: "wind",
             label: STRINGS.layers.wind,
@@ -412,6 +394,68 @@ function start() {
             },
             own: ["color", "brightness", "calmBrightness", "fullSpeed", "night", "count", "speed", "followZoom", "trail", "lifetime", "horizonThinning", "height", "antialias"],
           },
+          {
+            id: "currents",
+            label: STRINGS.layers.currents,
+            geometry: "line",
+            node: CONFIG.currents,
+            visible: layerShown("currents"),
+            props: {
+              color: { type: "color" },
+              brightness: { type: "number", min: 0, max: 10, step: 0.05 },
+              calmBrightness: { type: "number", min: 0, max: 1, step: 0.01 },
+              fullSpeed: { type: "number", min: 0.1, max: 3, step: 0.05, unit: "m/s" },
+              night: { type: "number", min: 0, max: 1, step: 0.01 },
+              count: { type: "number", min: 0, max: 40000, step: 500 },
+              speed: { type: "number", min: 0, max: 30, step: 0.1 },
+              followZoom: { type: "number", min: 0, max: 1.5, step: 0.01 },
+              trail: { type: "number", min: 0.1, max: 4, step: 0.05, unit: "s" },
+              lifetime: { type: "number", min: 1, max: 15, step: 0.5, unit: "s" },
+              horizonThinning: { type: "number", min: 0, max: 3, step: 0.05 },
+              height: { type: "number", min: 0, max: 0.02, step: 0.0005 },
+              antialias: { type: "number", min: 0, max: 8, step: 1 },
+            },
+            own: ["color", "brightness", "calmBrightness", "fullSpeed", "night", "count", "speed", "followZoom", "trail", "lifetime", "horizonThinning", "height", "antialias"],
+          },
+          {
+            id: "plankton",
+            label: STRINGS.layers.plankton,
+            geometry: "polygon",
+            node: CONFIG.plankton,
+            visible: layerShown("plankton"),
+            props: {
+              colormap: { type: "colormap" },
+              rampMin: { type: "number", min: 0.01, max: 20, step: 0.01, unit: "mg/m³" },
+              rampMax: { type: "number", min: 0.01, max: 20, step: 0.01, unit: "mg/m³" },
+              scale: { type: "scale" },
+              opacity: { type: "opacity" },
+              brightness: { type: "number", min: 0, max: 1, step: 0.01 },
+              glow: { type: "number", min: 0, max: 10, step: 0.05 },
+              night: { type: "number", min: 0, max: 2, step: 0.01 },
+              clarity: { type: "number", min: 0, max: 1, step: 0.01 },
+            },
+            own: ["colormap", "rampMin", "rampMax", "scale", "opacity", "brightness", "glow", "night", "clarity"],
+          },
+          {
+            id: "fires",
+            label: STRINGS.layers.fires,
+            geometry: "point",
+            node: CONFIG.fires,
+            visible: layerShown("fires"),
+            props: {
+              colormap: { type: "colormap" },
+              rampMin: { type: "number", min: 0.1, max: 1000, step: 0.1, unit: "MW" },
+              rampMax: { type: "number", min: 0.1, max: 1000, step: 1, unit: "MW" },
+              scale: { type: "scale" },
+              brightness: { type: "number", min: 0, max: 40, step: 0.1 },
+              size: { type: "number", min: 0.5, max: 12, step: 0.1, unit: "px" },
+              sizeByPower: { type: "number", min: 0, max: 5, step: 0.05 },
+              day: { type: "number", min: 0, max: 1, step: 0.01 },
+              flicker: { type: "number", min: 0, max: 1, step: 0.01 },
+              flickerSpeed: { type: "number", min: 0, max: 10, step: 0.1 },
+            },
+            own: ["colormap", "rampMin", "rampMax", "scale", "brightness", "size", "sizeByPower", "day", "flicker", "flickerSpeed"],
+          },
         ],
       });
       editor.register("performance", {
@@ -424,7 +468,8 @@ function start() {
             "Frame, CPU": `${s.frameMs.toFixed(1)} ms`,
             "Texture memory": `${s.textureMB.toFixed(0)} MB`,
             "Detail tiles": s.detail ? "loaded" : "loading",
-            "ERA5 hours": era5.meta ? era5.meta.frames.length : "loading",
+            "ERA5 hours": globe.field.meta ? globe.field.meta.frames.length : "loading",
+            "Data on the CPU": `${s.dataMB.toFixed(1)} MB`,
           };
         },
       });

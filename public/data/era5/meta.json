@@ -58,11 +58,6 @@
   "lat0": 90.0,
   "lonStep": 0.25,
   "latStep": -0.25,
-  "temperature": {
-    "units": "\u00b0C",
-    "min": -60.0,
-    "max": 50.0
-  },
   "wind": {
     "units": "m/s",
     "min": -40.0,

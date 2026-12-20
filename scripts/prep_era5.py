@@ -1,4 +1,4 @@
-"""Downloads a day of ECMWF's ERA5 reanalysis (2 m temperature and 10 m wind),
+"""Downloads a day of ECMWF's ERA5 reanalysis (the wind 10 m up),
 hour by hour, for the same hours as the satellite clouds, and packs it for the
 globe.
 
@@ -11,9 +11,9 @@ Reads Google's public copy of ERA5 (ARCO-ERA5, Zarr, no account needed): one
 chunk per variable per hour, the whole globe at 0.25°. Writes
 public/data/era5/:
 
-  frames/NN.bin.gz  one per hour, 4 bytes per cell, 1440 × 721, north row first,
-                    from 0°E: r temperature, g wind east, b wind north, a 255,
-                    each 0–255 across the range in meta.json
+  frames/NN.bin.gz  one per hour, 2 bytes per cell, 1440 × 721, north row first,
+                    from 0°E: wind east, wind north, each 0–255 across the range
+                    in meta.json
   meta.json         grid, times, frames and ranges
 
 Downloads are cached in .cache/era5, so a rerun only fetches what's missing.
@@ -39,10 +39,9 @@ EPOCH = dt.datetime(1900, 1, 1, tzinfo=dt.timezone.utc)   # the store's time axi
 WORKERS = 6
 
 # Variable, the byte range it's packed into
-TEMPERATURE = ("2m_temperature", (-60.0, 50.0))          # °C (stored in kelvin)
 WIND_EAST = ("10m_u_component_of_wind", (-40.0, 40.0))   # m/s
 WIND_NORTH = ("10m_v_component_of_wind", (-40.0, 40.0))  # m/s
-VARIABLES = [TEMPERATURE, WIND_EAST, WIND_NORTH]
+VARIABLES = [WIND_EAST, WIND_NORTH]
 
 
 def fetch(url: str) -> bytes:
@@ -127,20 +126,17 @@ def main():
     for old in (OUT / "frames").glob("*.bin.gz"):
         old.unlink()
     (OUT / "field.bin.gz").unlink(missing_ok=True)   # the single hour this replaced
-    names, total, coldest, warmest, fastest = [], 0, 99.0, -99.0, 0.0
+    names, total, fastest = [], 0, 0.0
     for h in range(len(hours)):
-        celsius = fields[(h, TEMPERATURE[0])] - 273.15
         east, north = fields[(h, WIND_EAST[0])], fields[(h, WIND_NORTH[0])]
-        height, width = celsius.shape
-        packed = np.full((height, width, 4), 255, dtype=np.uint8)
-        packed[..., 0] = to_bytes(celsius, TEMPERATURE[1])
-        packed[..., 1] = to_bytes(east, WIND_EAST[1])
-        packed[..., 2] = to_bytes(north, WIND_NORTH[1])
+        height, width = east.shape
+        packed = np.empty((height, width, 2), dtype=np.uint8)
+        packed[..., 0] = to_bytes(east, WIND_EAST[1])
+        packed[..., 1] = to_bytes(north, WIND_NORTH[1])
         name = f"frames/{h:02d}.bin.gz"
         (OUT / name).write_bytes(gzip.compress(packed.tobytes(), 9))
         total += (OUT / name).stat().st_size
         names.append(name)
-        coldest, warmest = min(coldest, float(celsius.min())), max(warmest, float(celsius.max()))
         fastest = max(fastest, float(np.hypot(east, north).max()))
         print(f"  packed {h + 1}/{len(hours)}", flush=True)
 
@@ -149,11 +145,10 @@ def main():
         "times": [t.strftime("%Y-%m-%dT%H:%M:%SZ") for t in hours],
         "frames": names,
         "width": width, "height": height, "lon0": 0.0, "lat0": 90.0, "lonStep": 0.25, "latStep": -0.25,
-        "temperature": {"units": "°C", "min": TEMPERATURE[1][0], "max": TEMPERATURE[1][1]},
         "wind": {"units": "m/s", "min": WIND_EAST[1][0], "max": WIND_EAST[1][1]},
     }
     (OUT / "meta.json").write_text(json.dumps(meta, indent=2) + "\n")
-    print(f"temperature {coldest:.1f} to {warmest:.1f} C, wind up to {fastest:.1f} m/s", flush=True)
+    print(f"wind up to {fastest:.1f} m/s", flush=True)
     print(f"wrote {len(names)} hours to {OUT} ({total / 1e6:.1f} MB)", flush=True)
 
 

@@ -9,11 +9,15 @@ import { GlobeControls } from "./controls";
 import { Earth } from "./earth";
 import { sunDirection, toWorld } from "./geo";
 import { Lens, activeLens } from "./lens";
-import { GroundField } from "./field";
+import { cloudUniforms } from "./cloud-cover";
+import { CurrentField } from "./currents";
+import { WindField } from "./field";
+import { Fires } from "./fires";
+import { Plankton } from "./plankton";
 import { Stars } from "./stars";
 import { Storms } from "./storms";
+import { Streams } from "./streams";
 import { GlobeTextures } from "./textures";
-import { Wind } from "./wind";
 
 export interface GlobeLayer {
   /** Drawn on the globe: radius 1, placed with toWorld(). Colours are linear light. */
@@ -32,10 +36,16 @@ export function createGlobe(canvas: HTMLCanvasElement) {
 
   const atmosphere = new Atmosphere();
   const textures = new GlobeTextures(renderer, wake);
-  const field = new GroundField(wake);
-  const wind = new Wind(field, atmosphere);
+  const field = new WindField(wake);
+  const wind = new Streams(field, atmosphere, () => CONFIG.wind);
+  const plankton = new Plankton();
   const storms = new Storms(renderer, wake);
-  const earth = new Earth(atmosphere, textures, field, storms);
+  const earth = new Earth(atmosphere, textures, plankton, storms);
+  // The currents and fires go under the clouds, read with the earth shader's own cloud settings
+  const clouds = cloudUniforms(earth.pass.uniforms);
+  const sea = new CurrentField();
+  const currents = new Streams(sea, atmosphere, () => CONFIG.currents, clouds);
+  const fires = new Fires(atmosphere, clouds);
   // The clouds' clock waits for the ERA5 hours too, so the two stay together
   storms.waitFor = (hour) => field.has(hour);
   const stars = new Stars();
@@ -67,6 +77,12 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   let settleAt = 0;
   let cssWidth = 0, cssHeight = 0, ratio = 1;
   let disposed = false;
+  // Data loaded the first time its layer is switched on
+  const onDemand = [
+    { on: () => CONFIG.currents.visible, load: () => sea.load("data/currents/"), started: false },
+    { on: () => CONFIG.plankton.visible, load: () => plankton.load("data/plankton/"), started: false },
+    { on: () => CONFIG.fires.visible, load: () => fires.load("data/fires/"), started: false },
+  ];
   const stats = { frameMs: 0, drawCalls: 0 };
 
   function wake() {
@@ -121,12 +137,15 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     renderer.info.reset();
     atmosphere.update(renderer);
     earth.update(controls.camera, sun, dt);
-    // Smooth edges for data layers and the wind's lines (MSAA), only while they're up
-    lens.setSamples(layers.size ? 4 : wind.visible ? Math.round(CONFIG.wind.antialias) : 0);
+    // Smooth edges for data layers and the streams' lines (MSAA), only while they're up
+    const streams = Math.max(wind.visible ? CONFIG.wind.antialias : 0, currents.visible ? CONFIG.currents.antialias : 0);
+    lens.setSamples(layers.size ? 4 : Math.round(streams));
     renderer.setRenderTarget(lens.scene);
     renderer.setClearColor(0x000000, 1);
     renderer.clear();
     renderer.render(background, controls.camera);
+    if (fires.visible) renderer.render(fires.scene, controls.camera);
+    if (currents.visible) renderer.render(currents.scene, controls.camera);
     if (wind.visible) renderer.render(wind.scene, controls.camera);
     if (layers.size) renderer.render(foreground, controls.camera);
     lens.render(renderer, controls.camera, earlier, seconds);
@@ -159,9 +178,17 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     // Satellite clouds, lightning and aurora
     if (storms.update(seconds, dt, controls.camera.position, calm.matches)) animating = true;
     if (earth.lightsFading) animating = true;
-    // ERA5 temperature and wind
-    if (field.update(dt, calm.matches, storms.time)) animating = true;
+    // ERA5 wind, ocean currents, plankton and fires
+    field.update(storms.time);
     if (wind.update(dt, controls.camera, sun, calm.matches)) animating = true;
+    for (const data of onDemand) {
+      if (data.started || !data.on()) continue;
+      data.started = true;
+      data.load().then(wake).catch((error) => console.error(error));
+    }
+    if (currents.update(dt, controls.camera, sun, calm.matches)) animating = true;
+    if (plankton.update(dt, calm.matches)) animating = true;
+    if (fires.update(seconds, dt, controls.camera.position, sun, ratio * scale, calm.matches)) animating = true;
     if (textures.detailReady && textures.uniforms.detailFade.value < 1) {
       textures.uniforms.detailFade.value = Math.min(1, textures.uniforms.detailFade.value + dt / 0.6);
       animating = true;
@@ -223,8 +250,12 @@ export function createGlobe(canvas: HTMLCanvasElement) {
         wake();
       };
     },
-    /** ERA5 weather, a day keeping time with the clouds: setLook for the temperature's colours. The wind streams read it too. */
+    /** ERA5 wind, a day keeping time with the clouds, drawn as streams */
     field,
+    /** Phytoplankton on the sea: setLook for its colours */
+    plankton,
+    /** Wildfire hotspots: setLook for their colours and sizes */
+    fires,
     /** Runs before each frame. Return true to keep the globe drawing. */
     animate(step: (seconds: number, dt: number) => boolean | void) {
       animations.add(step);
@@ -244,7 +275,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     get weatherTime() { return storms.time; },
     stats: () => ({
       ...stats, width: canvas.width, height: canvas.height, scale,
-      textureMB: (textures.memory + field.bytes + storms.bytes) / 1048576, detail: textures.detailReady,
+      textureMB: (textures.memory + plankton.bytes + storms.bytes) / 1048576, detail: textures.detailReady,
+      dataMB: (field.bytes + sea.bytes + fires.bytes) / 1048576,
       tiles: Object.fromEntries(textures.streams.map((set) => [set.name, set.count])),
     }),
     /** GPU time of one frame in ms, waiting for it to finish. Blocks the page: for tuning only. */
@@ -268,8 +300,10 @@ export function createGlobe(canvas: HTMLCanvasElement) {
       controls.dispose();
       textures.dispose();
       storms.dispose();
-      field.dispose();
+      plankton.dispose();
+      fires.dispose();
       wind.dispose();
+      currents.dispose();
       atmosphere.dispose();
       lens.dispose();
       renderer.dispose();
