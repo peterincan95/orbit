@@ -138,7 +138,7 @@ Downloads 24 hourly files (about 175 MB) into `.cache/gmgsi` from AWS (`noaa-gmg
 
 `npm run tiles` (`python -u scripts/prep_tiles.py`, about 2 minutes) builds `public/tiles`: colour, relief and ocean depth as streaming tiles, levels 3–6 (8k to 64k across; relief to level 6, about 0.6 km a pixel; colour and ocean depth to level 5). They're about 440 MB and not in git. `src/globe/tiles.ts` loads the tiles for the part of the globe in view, at about a map pixel per screen pixel, into a fixed cache (`CONFIG.performance.tileCache`) and fades each one in.
 
-GEBCO's slopes and depths are calibrated to the earlier bump map and Bathymetry.png (`scripts/gebco.py`, saved in `.cache/gebco_calibration.json`), so the look stays the same with more detail. The first run copies GEBCO's eight GeoTIFFs into one 7.5 GB file in `.cache`.
+GEBCO's slopes and depths are calibrated to the earlier bump map and Bathymetry.png (`scripts/gebco.py`, saved in `.cache/gebco_calibration.json`), so the look stays the same with more detail. The GeoTIFFs are read from the shared data folder, `../shared-data/gebco/2026/gebco_2026_geotiff` (set `SHARED_DATA` to put it elsewhere). The first run copies GEBCO's eight GeoTIFFs into one 7.5 GB file in `.cache`.
 
 The page shows a 40 KB preview, then the 4k bases, then the tiles for the view (skipped on phones).
 

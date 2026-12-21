@@ -7,6 +7,7 @@ They're uncompressed, so the first run copies them into one 86400 x 43200 file
 in .cache that every worker can memory-map.
 """
 import json
+import os
 import time
 from pathlib import Path
 
@@ -17,7 +18,9 @@ Image.MAX_IMAGE_PIXELS = None
 ROOT = Path(__file__).resolve().parent.parent
 SRC = ROOT / "Data" / "GlobeTextures"
 CACHE = ROOT / ".cache"
-GEBCO_DIR = SRC / "gebco_2026_geotiff"
+# Raw downloads shared across projects: ClaudeProjects/shared-data, or $SHARED_DATA
+SHARED_DATA = Path(os.environ.get("SHARED_DATA") or ROOT.parent / "shared-data")
+GEBCO_DIR = SHARED_DATA / "gebco" / "2026" / "gebco_2026_geotiff"
 GEBCO_FILE = CACHE / "gebco_2026.i16"
 CALIBRATION = CACHE / "gebco_calibration.json"
 W, H = 86400, 43200
