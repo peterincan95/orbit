@@ -1,0 +1,11 @@
+{
+  "name": "orbit-feed-timer",
+  "main": "worker.js",
+  "compatibility_date": "2026-10-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  "observability": { "enabled": true },
+  // NOAA's cloud mosaic lands about 40 minutes past each hour
+  "triggers": { "crons": ["47 * * * *"] },
+  "vars": { "REPO": "peterincan95/orbit-feed", "WORKFLOW": "update.yml" }
+}

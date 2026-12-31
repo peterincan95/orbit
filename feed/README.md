@@ -32,3 +32,17 @@ Repo secrets:
 - `COPERNICUSMARINE_SERVICE_USERNAME`, `COPERNICUSMARINE_SERVICE_PASSWORD`
 
 Then run **Update the live data** once by hand from the Actions tab. It writes to `orbit-data/live/`.
+
+## Hourly timer
+
+GitHub's own schedule in `update.yml` hasn't been starting runs, so a small Cloudflare Worker, `orbit-feed-timer` (`timer/`), starts the workflow at 47 minutes past each hour. Run these from the Orbit repo root:
+
+```powershell
+npx wrangler deploy --config feed/timer/wrangler.jsonc
+```
+
+```powershell
+npx wrangler secret put GITHUB_TOKEN --name orbit-feed-timer
+```
+
+`GITHUB_TOKEN` is a fine-grained GitHub token for the `orbit-feed` repo only, with Actions read and write. When it expires the runs stop: make a new one and run the second command again.
