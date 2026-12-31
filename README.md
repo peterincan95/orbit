@@ -125,7 +125,7 @@ The streaming tiles aren't in git. They load from Cloudflare R2: bucket `orbit-d
 
 After rebuilding the tiles:
 
-1. Upload them to a new version folder: `node scripts/upload_tiles.mjs orbit-data <version>`. This needs a one-time `npx wrangler login`. It runs 16 uploads at once and, if stopped, carries on where it left off.
+1. Upload them to a new version folder: `node scripts/upload_tiles.mjs orbit-data <version>`. This needs a one-time `npx wrangler login`. It uploads in batches, 20 files at once, and, if stopped, carries on where it left off.
 2. Point `VITE_TILES_URL` at that folder.
 
 The live weather is at https://orbit-data.peteratwoodmaps.com/live/ (`VITE_FEED_URL`), written hourly by the job in `feed/`; its README has the setup.
