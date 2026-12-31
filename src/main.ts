@@ -6,6 +6,7 @@ import { FILMS } from "./globe/lens";
 import { STRINGS } from "./strings.js";
 import { createClock, zone } from "./ui/clock";
 import { createFilmUi, markFilmText } from "./ui/film";
+import { createInfo } from "./ui/info";
 import { playIntro } from "./ui/intro";
 import { createTitleCard } from "./ui/title-card";
 import { createMenu } from "./ui/menu";
@@ -21,7 +22,7 @@ function applyStrings() {
   document.documentElement.style.setProperty("--horizon", String(CONFIG.horizon.position));
   canvas.setAttribute("aria-label", STRINGS.globeLabel);
   nav.setAttribute("aria-label", STRINGS.menu.label);
-  for (const [id, text] of [["restart", STRINGS.restart], ["clock-toggle", STRINGS.clock], ["menu-toggle", STRINGS.menu.label]]) {
+  for (const [id, text] of [["info-toggle", STRINGS.info.label], ["info-close", STRINGS.info.close], ["clock-toggle", STRINGS.clock], ["menu-toggle", STRINGS.menu.label]]) {
     $(id).setAttribute("aria-label", text);
     $(id).title = text;
   }
@@ -38,6 +39,8 @@ function applyStrings() {
 function start() {
   const globe = createGlobe(canvas);
   const menu = createMenu(nav, $("menu-toggle"), canvas);
+  const fillInfo = createInfo($("info-toggle"), $("info"), canvas);
+  fillInfo();
 
   // ---- Look: the film looks, each replacing every lens setting ----
   const films = CONFIG.film as unknown as Record<string, { name?: string }>;
@@ -234,6 +237,7 @@ function start() {
   let configOrbit = orbitKey();
   const refresh = () => {
     applyStrings();
+    fillInfo();
     // A change to the title card's look shows it for a moment
     const title = JSON.stringify(CONFIG.title);
     if (title !== configTitle) {
@@ -268,25 +272,12 @@ function start() {
   } catch {
     resume = null;
   }
-  let restarting = false;
   const remember = () => {
-    if (restarting) return;
     const now = globe.controls.orbitNow();
     // (a time only when it's one of the user's: live is always now)
     const time = globe.mode === "set" ? globe.time.getTime() : undefined;
     if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, time, speed: CONFIG.orbit.speed }));
   };
-
-  // ---- Restart: fades to black and loads again from the beginning, opening and all ----
-  const restart = $("restart");
-  restart.addEventListener("click", () => {
-    restarting = true;
-    sessionStorage.removeItem(RESUME);
-    const veil = $("veil");
-    veil.style.transitionDuration = `${CONFIG.restart.fadeToBlack}s`;
-    veil.style.opacity = "1";
-    setTimeout(() => location.reload(), CONFIG.restart.fadeToBlack * 1000 + 100);
-  });
 
   globe.load()
     .then(() => {

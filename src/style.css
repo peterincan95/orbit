@@ -237,6 +237,120 @@ button.corner {
   filter: drop-shadow(0 0 3px rgb(0 0 0 / 0.75));
 }
 
+/* ---- Info: a window in the middle of the screen, between the corner icons ---- */
+
+.info {
+  position: fixed;
+  inset: 0;
+  width: min(38em, calc(100vw - 2 * var(--edge)));
+  height: fit-content;
+  max-height: calc(100dvh - 2 * var(--edge) - 80px);
+  margin: auto;
+  padding: 1.9em 2.1em 2em;
+  overflow-y: auto;
+  background: color-mix(in srgb, var(--film-black, #000) 82%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 16%, transparent);
+  font-size: var(--item-size);
+  line-height: 1.5;
+  opacity: 0;
+  pointer-events: none;
+  outline: none;
+  transition-property: opacity;
+  transition-timing-function: ease-in-out;
+}
+
+.info[hidden] {
+  display: none;
+}
+
+.info.shown {
+  opacity: 1;
+  pointer-events: auto;
+}
+
+.info-about {
+  margin: 0 2em 1.6em 0;
+  white-space: pre-line;
+}
+
+.info-about[hidden] {
+  display: none;
+}
+
+.info-heading {
+  margin: 0 2em 0.7em 0;
+  font-size: var(--heading-size);
+  font-weight: 400;
+  line-height: 1.3;
+}
+
+.info-credits {
+  display: grid;
+  gap: 0.6em;
+  margin: 0;
+}
+
+.info-credits div {
+  display: grid;
+  grid-template-columns: 10.5em 1fr;
+  gap: 0 1em;
+}
+
+.info-credits dt {
+  color: color-mix(in srgb, var(--ink) 65%, transparent);
+}
+
+.info-credits dd {
+  margin: 0;
+}
+
+.info-credits a {
+  color: var(--ink);
+  text-decoration-color: color-mix(in srgb, var(--ink) 35%, transparent);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.25em;
+  transition: text-decoration-color 0.3s;
+}
+
+.info-credits a:hover {
+  text-decoration-color: currentColor;
+}
+
+.info-credits a:focus-visible,
+.info-close:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+.info-close {
+  position: absolute;
+  top: 0.6em;
+  right: 0.6em;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-icon);
+  cursor: pointer;
+  transition: color 0.3s;
+}
+
+.info-close:hover {
+  color: var(--ink);
+}
+
+.info-close svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+  stroke-linecap: round;
+}
+
 /* ---- Menu: Layers, Look and Settings beside the menu icon, the open one's items beside them ---- */
 
 .menu {
@@ -606,6 +720,15 @@ button.corner {
 
 /* Phones: no room for the time beside the open menu, and tighter spacing */
 @media (max-width: 640px) {
+  .info {
+    padding: 1.4em 1.3em 1.5em;
+  }
+  .info-credits {
+    gap: 0.9em;
+  }
+  .info-credits div {
+    grid-template-columns: 1fr;
+  }
   .menu-list {
     left: calc(100% + 1em);
   }

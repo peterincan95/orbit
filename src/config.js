@@ -62,9 +62,6 @@ export const CONFIG = {
     fadeIn: 0.25, // seconds, 0–3
     fadeOut: 0.25, // seconds, 0–4
   },
-  restart: {
-    fadeToBlack: 0.8, // seconds, 0–3, before the opening plays again
-  },
 
   // The scenic orbit: the camera flies a great circle, looking off to one side
   orbit: {

@@ -84,12 +84,20 @@
       </svg>
     </button>
     <!-- Bottom right -->
-    <button type="button" class="corner bottom right film-ui" id="restart">
+    <button type="button" class="corner bottom right film-ui" id="info-toggle" aria-controls="info" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" />
-        <path d="M4.5 3.8v4.4h4.4" />
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 11.2v5M12 7.9v.1" />
       </svg>
     </button>
+    <section class="info film-ui" id="info" role="dialog" aria-labelledby="info-heading" tabindex="-1" hidden>
+      <button type="button" class="info-close" id="info-close">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6 6l12 12M18 6 6 18" /></svg>
+      </button>
+      <p class="info-about" id="info-about" hidden></p>
+      <h2 class="info-heading" id="info-heading" data-copy="info.heading"></h2>
+      <dl class="info-credits" id="info-credits"></dl>
+    </section>
     <div class="title-card" id="title">
       <div class="title-frame">
         <h1 class="title-name" data-title-part data-copy="title"></h1>

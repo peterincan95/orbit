@@ -36,6 +36,7 @@ npm run dev
 | `src/globe/atmosphere.ts` | Scattering tables, redrawn only when the air's settings change |
 | `src/globe/lens.ts` | Motion blur, bloom and the final grade; film looks (`CONFIG.film`) replace every lens setting |
 | `src/ui/intro.ts` | The opening: black, then the title |
+| `src/ui/info.ts` | The info window: data credits from `src/strings.js` |
 | `src/ui/menu.ts`, `src/ui/clock.ts` | The menu behind the top left icon; the clock beside the top right one, in UTC or local time |
 | `src/ui/film.ts` | The film look on the menu and title: tint, softness, fringes, glow, grain, scan lines, weave, flicker |
 | `src/globe/controls.ts` | Globe and horizon views, drag to spin, right-drag to turn the horizon, inertia, zoom limits, keyboard |
@@ -107,8 +108,8 @@ The aurora is an oval round each magnetic pole (2024 positions), larger and furt
 |---|---|---|
 | `months/day-01` … `day-12` | Colour for each month: NASA Blue Marble Next Generation, 2004 (`scripts/prep_months.py`) | 4k base |
 | `relief` | Terrain slopes from GEBCO 2026 | 4k base |
-| `sky` | City lights, clouds | 4k base, 8k tiles |
-| `sea` | Ocean depth from GEBCO 2026, water mask | 4k base |
+| `sky` | City lights (Natural Earth III), clouds (Solar System Scope, CC BY 4.0) | 4k base, 8k tiles |
+| `sea` | Ocean depth from GEBCO 2026, water mask (Natural Earth III) | 4k base |
 
 `npm run tiles` (`python -u scripts/prep_tiles.py`, about 2 minutes) builds `public/tiles`: colour, relief and ocean depth as streaming tiles, levels 3–6 (8k to 64k across; relief to level 6, about 0.6 km a pixel; colour and ocean depth to level 5). They're about 440 MB and not in git. `src/globe/tiles.ts` loads the tiles for the part of the globe in view, at about a map pixel per screen pixel, into a fixed cache (`CONFIG.performance.tileCache`) and fades each one in.
 

@@ -1,7 +1,7 @@
 // The clock in the top right corner: its icon shows and hides the date and time the globe
 // shows, in UTC or the time zone of the user's computer ("Use local time" in Settings).
-import { CONFIG } from "../config.js";
 import { STRINGS } from "../strings.js";
+import { createFade } from "./panel";
 
 const two = (n: number) => String(n).padStart(2, "0");
 
@@ -53,21 +53,12 @@ export function createClock(toggle: HTMLElement, readout: HTMLTimeElement, text:
     text.textContent = text.dataset.filmText = value;   // (the copy takes the film look's grain)
     readout.dateTime = time.toISOString();
   };
-  let hiding = 0;
+  const fade = createFade(readout);
   toggle.addEventListener("click", () => {
-    // Fades as the menu does
-    const shown = !readout.classList.contains("shown"), m = CONFIG.menu;
-    clearTimeout(hiding);
+    const shown = !readout.classList.contains("shown");
     toggle.setAttribute("aria-pressed", String(shown));
-    readout.style.transitionDuration = `${shown ? m.fadeIn : m.fadeOut}s`;
-    if (shown) {
-      readout.hidden = false;
-      update();
-      readout.getBoundingClientRect();   // laid out first, so it fades in
-    } else {
-      hiding = window.setTimeout(() => (readout.hidden = true), m.fadeOut * 1000);
-    }
-    readout.classList.toggle("shown", shown);
+    fade(shown);
+    update();
   });
   // The globe draws less often than once a second when nothing moves
   setInterval(update, 200);
