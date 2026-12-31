@@ -242,7 +242,7 @@ def update_clouds(store, section, now):
             if holes.any() and before is None:
                 earlier = [f for when, f in sorted(have.items()) if when < iso(t)]
                 image = store.read(earlier[-1]["image"]) if earlier else None
-                before = np.asarray(Image.open(io.BytesIO(image)), np.float32) if image else None
+                before = np.asarray(Image.open(io.BytesIO(image)).convert("L"), np.float32) if image else None
             frame = fill_gaps(frame, holes, before)
             frame[~covered] = 0
             before = frame
