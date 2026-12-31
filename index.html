@@ -26,8 +26,6 @@
           <li><label class="check"><input type="checkbox" data-layer="night" /><span data-copy="layers.lights"></span></label></li>
           <li><label class="check"><input type="checkbox" data-layer="wind" /><span data-copy="layers.wind"></span></label></li>
           <li><label class="check"><input type="checkbox" data-layer="currents" /><span data-copy="layers.currents"></span></label></li>
-          <li><label class="check"><input type="checkbox" data-layer="plankton" /><span data-copy="layers.plankton"></span></label></li>
-          <li><label class="check"><input type="checkbox" data-layer="fires" /><span data-copy="layers.fires"></span></label></li>
         </ul>
       </div>
       <div class="menu-group" data-group="look">
@@ -37,6 +35,10 @@
       <div class="menu-group" data-group="settings">
         <button type="button" class="menu-heading" aria-expanded="false" aria-controls="settings-list" data-copy="menu.settings"></button>
         <ul class="menu-list" id="settings-list" hidden>
+          <li class="clock">
+            <button type="button" id="go-live" data-copy="settings.live"></button>
+            <button type="button" id="replay" data-copy="settings.replay"></button>
+          </li>
           <li class="range">
             <label for="time-of-day"><span data-copy="settings.timeOfDay"></span><output id="time-of-day-value" for="time-of-day"></output></label>
             <input type="range" id="time-of-day" min="0" max="24" step="0.25" />

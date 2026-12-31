@@ -1,7 +1,9 @@
 // Loads the globe's textures in three steps: a small preview, the 4k base
 // images, then (on desktop) the detail: city lights and clouds as layers of array
 // textures, and colour, relief and ocean depth as tiles streamed for the view
-// (tiles.ts). Base images and the light and cloud tiles stay compressed in
+// (tiles.ts). The colour is a map for each month (scripts/prep_months.py): changing
+// month, its tiles fade to the base, the base crossfades to the new month's, and that
+// month's tiles fade in. Base images and the light and cloud tiles stay compressed in
 // graphics memory.
 import {
   ClampToEdgeWrapping, DataArrayTexture, DataTexture, LinearFilter, LinearMipmapLinearFilter, LinearSRGBColorSpace,
@@ -24,9 +26,15 @@ const pixel = (r: number, g: number, b: number, a: number) => {
   return texture;
 };
 
+const monthFolder = (month: number) => `day-${String(month).padStart(2, "0")}`;
+const monthFile = (month: number) => `months/${monthFolder(month)}`;
+
 export class GlobeTextures {
   readonly uniforms = {
     dayMap: { value: pixel(0, 0, 0, 255) as Texture },
+    dayNext: { value: pixel(0, 0, 0, 255) as Texture },
+    /** How far the colour is to the next month's, 0–1; how much its tiles show, 0–1 */
+    dayChange: { value: [0, 1] },
     reliefMap: { value: pixel(128, 128, 128, 128) as Texture },
     skyMap: { value: pixel(0, 0, 0, 0) as Texture },
     seaMap: { value: pixel(60, 60, 60, 255) as Texture },
@@ -79,7 +87,67 @@ export class GlobeTextures {
     return busy;
   }
 
+  /** The month shown, 1–12 (0 before any), and the one asked for */
+  month = 0;
+  private wantedMonth = 1;
+  private change: { month: number; map: CompressedTexture; at: number } | null = null;
+  private monthLoading = false;
+  private monthRetry = 0;
+
+  /** Asks for a month's colour. Before load, it's the one to load. */
+  setMonth(month: number) {
+    if (month === this.wantedMonth) return;
+    this.wantedMonth = month;
+    this.wake();
+  }
+
+  /** Moves a change of month on. Returns whether one is under way. */
+  updateMonth(dt: number, calm: boolean) {
+    if (!this.month) return false;
+    if (!this.change) {
+      if (this.wantedMonth === this.month || this.monthLoading || Date.now() < this.monthRetry) return false;
+      const month = this.wantedMonth;
+      this.monthLoading = true;
+      this.base(monthFile(month)).then((map) => {
+        // (passed over while it loaded: a slider dragged on)
+        if (this.disposed || month !== this.wantedMonth) this.release(map);
+        else {
+          this.uniforms.dayNext.value = map;
+          this.change = { month, map, at: 0 };
+        }
+      }).catch((error) => {
+        this.monthRetry = Date.now() + 10000;
+        console.warn(error);
+      }).finally(() => {
+        this.monthLoading = false;
+        this.wake();
+      });
+      return false;
+    }
+    const change = this.change, tiles = 0.4;   // seconds for the tiles to fade out
+    change.at += dt;
+    const k = calm ? 1 : Math.min(1, Math.max(0, change.at - tiles) / Math.max(0.05, CONFIG.land.monthFade));
+    this.uniforms.dayChange.value = [k * k * (3 - 2 * k), Math.max(0, 1 - change.at / tiles)];
+    if (k >= 1) {
+      this.release(this.uniforms.dayMap.value as CompressedTexture);
+      this.uniforms.dayMap.value = change.map;
+      this.uniforms.dayChange.value = [0, 1];
+      this.month = change.month;
+      this.change = null;
+      this.streams[0].switchTo(monthFolder(this.month));
+      this.lastScan = 0;   // its tiles are asked for next frame: there may be no more after it
+    }
+    return true;
+  }
+
+  private release(map: CompressedTexture) {
+    for (const level of map.mipmaps ?? []) this.memory -= level.data.byteLength;
+    map.dispose();
+  }
+
   async load() {
+    const month = this.wantedMonth;
+    this.streams[0].switchTo(monthFolder(month));
     const preview = new TextureLoader().loadAsync(`${PATH}preview.webp`).then((texture) => {
       if (this.uniforms.baseReady.value) return;
       texture.flipY = false;
@@ -88,7 +156,7 @@ export class GlobeTextures {
       this.wake();
     }).catch(() => undefined);
 
-    const [day, relief, sky, sea] = await Promise.all(["day", "relief", "sky", "sea"].map((name) => this.base(`${name}-base`)));
+    const [day, relief, sky, sea] = await Promise.all([monthFile(month), "relief-base", "sky-base", "sea-base"].map((name) => this.base(name)));
     await preview;
     if (this.disposed) return;
     this.uniforms.dayMap.value = day;
@@ -96,6 +164,7 @@ export class GlobeTextures {
     this.uniforms.skyMap.value = sky;
     this.uniforms.seaMap.value = sea;
     this.uniforms.baseReady.value = 1;
+    this.month = month;
     this.wake();
     if (this.wantsDetail()) {
       await Promise.all(this.streams.map(async (set) => {

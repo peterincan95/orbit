@@ -3,7 +3,6 @@
 import { CONFIG } from "./config.js";
 import { createGlobe } from "./globe";
 import { FILMS } from "./globe/lens";
-import { createOceanFires } from "./layers/ocean-fires";
 import { STRINGS } from "./strings.js";
 import { createFilmUi, markFilmText } from "./ui/film";
 import { playIntro } from "./ui/intro";
@@ -57,9 +56,6 @@ function start() {
     return false;
   });
 
-  // ---- Plankton and wildfires: their colours from config (Layers menu) ----
-  const oceanFires = createOceanFires(globe);
-
   /** The same UTC time of day on another day of the year. */
   const onDay = (time: Date, day: number) => {
     const next = new Date(time);
@@ -74,7 +70,7 @@ function start() {
 
   // ---- Layers: each checkbox switches one, which fades in or out ----
   const layerBoxes = [...document.querySelectorAll<HTMLInputElement>("#layers-list input[data-layer]")];
-  type LayerId = "clouds" | "lightning" | "aurora" | "night" | "wind" | "currents" | "plankton" | "fires";
+  type LayerId = "clouds" | "lightning" | "aurora" | "night" | "wind" | "currents";
   const showLayers = () => {
     for (const box of layerBoxes) box.checked = CONFIG[box.dataset.layer as LayerId].visible;
     // Lightning lights the clouds: it can't be on without them
@@ -182,8 +178,35 @@ function start() {
   slower.addEventListener("click", () => stepSpeed(-1));
   faster.addEventListener("click", () => stepSpeed(1));
 
-  let configTime = CONFIG.sun.time;
-  let configDay = CONFIG.sun.dayOfYear;
+  // ---- Settings: Live and Replay. The sliders stop the clock; these start it again ----
+  const live = $("go-live");
+  const replay = $("replay");
+  live.addEventListener("click", () => {
+    wantedHour = wantedDay = null;
+    globe.goLive();
+    showClock();
+  });
+  replay.addEventListener("click", () => {
+    wantedHour = wantedDay = null;
+    globe.replay();
+    showClock();
+  });
+  const showClock = () => {
+    live.setAttribute("aria-pressed", String(globe.mode === "live"));
+    replay.setAttribute("aria-pressed", String(globe.mode === "replay"));
+    // While the clock runs, the sliders follow it
+    if (globe.mode === "set") return;
+    showTimeOfDay();
+    showDayOfYear();
+  };
+  let shownAt = 0;
+  globe.animate((seconds) => {
+    if (seconds - shownAt < 0.1 && seconds >= shownAt) return false;
+    shownAt = seconds;
+    showClock();
+    return false;
+  });
+
   // ---- View: the horizon flies the orbit; the globe view hands the globe to the user ----
   let view: "horizon" | "globe" = CONFIG.view.mode === "globe" ? "globe" : "horizon";
   const viewToggle = $("view-toggle");
@@ -212,15 +235,6 @@ function start() {
       titleCard.preview();
     }
     showLayers();
-    if (CONFIG.sun.time !== configTime) {
-      // A new time sets the day too
-      configTime = CONFIG.sun.time;
-      globe.setTime(new Date(configTime));
-      CONFIG.sun.dayOfYear = configDay = dayOf(globe.time);
-    } else if (CONFIG.sun.dayOfYear !== configDay) {
-      configDay = CONFIG.sun.dayOfYear;
-      globe.setTime(onDay(globe.time, configDay));
-    }
     showTimeOfDay();
     showDayOfYear();
     showOrbitSpeed();
@@ -233,18 +247,15 @@ function start() {
     globe.controls.setMode(view);
     showLooks();
     markFilmText();
-    oceanFires.refresh();
     globe.refresh();
   };
 
-  globe.setTime(onDay(new Date(CONFIG.sun.time), CONFIG.sun.dayOfYear));
-  showTimeOfDay();
-  showDayOfYear();
+  showClock();
   showOrbitSpeed();
   // A reload carries on from where the orbit was, without the title (kept for this tab only,
   // so a new visit starts from the beginning)
-  const RESUME = "orbit.resume";
-  let resume: { position?: number; path?: number[]; hour?: number; day?: number; speed?: number } | null = null;
+  const RESUME = "orbit.live";
+  let resume: { position?: number; drift?: number; path?: number[]; time?: number; speed?: number } | null = null;
   try {
     resume = JSON.parse(sessionStorage.getItem(RESUME) ?? "null");
   } catch {
@@ -254,8 +265,9 @@ function start() {
   const remember = () => {
     if (restarting) return;
     const now = globe.controls.orbitNow();
-    const time = globe.time;
-    if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, hour: time.getUTCHours() + time.getUTCMinutes() / 60, day: dayOf(time), speed: CONFIG.orbit.speed }));
+    // (a time only when it's one of the user's: live is always now)
+    const time = globe.mode === "set" ? globe.time.getTime() : undefined;
+    if (now) sessionStorage.setItem(RESUME, JSON.stringify({ ...now, time, speed: CONFIG.orbit.speed }));
   };
 
   // ---- Restart: fades to black and loads again from the beginning, opening and all ----
@@ -293,13 +305,10 @@ function start() {
   globe.load()
     .then(() => {
       // From the start (or where it was), whatever time loading took, for this window's shape
-      if (resume?.day != null) {
-        globe.setTime(onDay(globe.time, resume.day));
-        showDayOfYear();
-      }
-      if (resume?.hour != null) {
-        globe.setHour(resume.hour);
+      if (resume?.time != null) {
+        globe.setTime(new Date(resume.time));
         showTimeOfDay();
+        showDayOfYear();
       }
       if (resume?.speed != null) {
         CONFIG.orbit.speed = resume.speed;
@@ -307,8 +316,7 @@ function start() {
         CONFIG.orbit.speed = CONFIG.orbit.speeds[speedStep()] ?? CONFIG.orbit.speed;
         showOrbitSpeed();
       }
-      // (one saved before the orbit had a fixed path has no position: it starts afresh)
-      globe.controls.restartOrbit(resume?.position != null ? { position: resume.position, path: resume.path } : undefined);
+      globe.controls.restartOrbit(resume?.position != null ? { position: resume.position, drift: resume.drift ?? 0, path: resume.path } : undefined);
       setInterval(remember, 1000);
       addEventListener("pagehide", remember);
       return playIntro($("veil"), $("title"), !!resume, titleCard);
@@ -325,7 +333,7 @@ function start() {
     });
 
   if (import.meta.env.DEV) {
-    Object.assign(window, { __globe: globe, __config: CONFIG, __oceanFires: oceanFires, __title: titleCard });
+    Object.assign(window, { __globe: globe, __config: CONFIG, __title: titleCard });
     // @ts-ignore: carto-dev-editor is a local JS package without types
     Promise.all([import("carto-dev-editor"), import("./editor-fields")]).then(([{ editor }, { editorFields }]) => {
       editor.register("settings", {
@@ -336,12 +344,12 @@ function start() {
           "CONFIG.intro.fadeFromBlack", "CONFIG.intro.titleDelay", "CONFIG.intro.titleHold", "CONFIG.menu.revealZone",
           "CONFIG.title.color", "CONFIG.title.weight", "CONFIG.title.grain", "CONFIG.title.weave", "CONFIG.title.halation", "CONFIG.title.bloom", "CONFIG.title.flicker", "CONFIG.title.dust",
           "CONFIG.horizon.position", "CONFIG.horizon.zoom", "CONFIG.horizon.curved",
-          "CONFIG.sun.time", "CONFIG.sun.dayOfYear", "CONFIG.sun.visible", "CONFIG.sun.intensity",
-          "CONFIG.land.brightness", "CONFIG.land.relief", "CONFIG.performance.tileSharpness",
+          "CONFIG.live.crossfade", "CONFIG.live.replaySpeed", "CONFIG.live.ease", "CONFIG.view.tilt", "CONFIG.sun.visible", "CONFIG.sun.intensity",
+          "CONFIG.land.brightness", "CONFIG.land.relief", "CONFIG.land.monthFade", "CONFIG.performance.tileSharpness",
           "CONFIG.ocean.deepColor", "CONFIG.ocean.shallowColor", "CONFIG.ocean.glint", "CONFIG.ocean.roughness",
           "CONFIG.layers.fade",
-          "CONFIG.clouds.visible", "CONFIG.clouds.opacity", "CONFIG.clouds.clearAt", "CONFIG.clouds.solidAt", "CONFIG.clouds.detail", "CONFIG.clouds.hoursPerSecond", "CONFIG.clouds.shadow",
-          "CONFIG.lightning.visible", "CONFIG.lightning.rate", "CONFIG.lightning.brightness", "CONFIG.lightning.size", "CONFIG.lightning.tropics",
+          "CONFIG.clouds.visible", "CONFIG.clouds.opacity", "CONFIG.clouds.clearAt", "CONFIG.clouds.solidAt", "CONFIG.clouds.detail", "CONFIG.clouds.shadow",
+          "CONFIG.lightning.visible", "CONFIG.lightning.rate", "CONFIG.lightning.brightness", "CONFIG.lightning.size", "CONFIG.lightning.tropics", "CONFIG.lightning.season",
           "CONFIG.aurora.visible", "CONFIG.aurora.kp", "CONFIG.aurora.brightness", "CONFIG.aurora.speed",
           "CONFIG.night.lightsColor", "CONFIG.night.lightsBrightness", "CONFIG.night.ambient", "CONFIG.night.switchVariation",
           "CONFIG.atmosphere.density", "CONFIG.atmosphere.thickness", "CONFIG.atmosphere.rayleighColor",
@@ -360,8 +368,8 @@ function start() {
           },
         },
       });
-      // The wind's and currents' streams, the plankton's ramp on the sea, the fires' points
-      const layerShown = (id: "wind" | "currents" | "plankton" | "fires") => ({
+      // The wind's and currents' streams
+      const layerShown = (id: "wind" | "currents") => ({
         get: () => CONFIG[id].visible,
         set: (on: boolean) => {
           CONFIG[id].visible = on;
@@ -417,47 +425,9 @@ function start() {
             },
             own: ["color", "brightness", "calmBrightness", "fullSpeed", "night", "count", "speed", "followZoom", "trail", "lifetime", "horizonThinning", "height", "antialias"],
           },
-          {
-            id: "plankton",
-            label: STRINGS.layers.plankton,
-            geometry: "polygon",
-            node: CONFIG.plankton,
-            visible: layerShown("plankton"),
-            props: {
-              colormap: { type: "colormap" },
-              rampMin: { type: "number", min: 0.01, max: 20, step: 0.01, unit: "mg/m³" },
-              rampMax: { type: "number", min: 0.01, max: 20, step: 0.01, unit: "mg/m³" },
-              scale: { type: "scale" },
-              opacity: { type: "opacity" },
-              brightness: { type: "number", min: 0, max: 1, step: 0.01 },
-              glow: { type: "number", min: 0, max: 10, step: 0.05 },
-              night: { type: "number", min: 0, max: 2, step: 0.01 },
-              clarity: { type: "number", min: 0, max: 1, step: 0.01 },
-            },
-            own: ["colormap", "rampMin", "rampMax", "scale", "opacity", "brightness", "glow", "night", "clarity"],
-          },
-          {
-            id: "fires",
-            label: STRINGS.layers.fires,
-            geometry: "point",
-            node: CONFIG.fires,
-            visible: layerShown("fires"),
-            props: {
-              colormap: { type: "colormap" },
-              rampMin: { type: "number", min: 0.1, max: 1000, step: 0.1, unit: "MW" },
-              rampMax: { type: "number", min: 0.1, max: 1000, step: 1, unit: "MW" },
-              scale: { type: "scale" },
-              brightness: { type: "number", min: 0, max: 40, step: 0.1 },
-              size: { type: "number", min: 0.5, max: 12, step: 0.1, unit: "px" },
-              sizeByPower: { type: "number", min: 0, max: 5, step: 0.05 },
-              day: { type: "number", min: 0, max: 1, step: 0.01 },
-              flicker: { type: "number", min: 0, max: 1, step: 0.01 },
-              flickerSpeed: { type: "number", min: 0, max: 10, step: 0.1 },
-            },
-            own: ["colormap", "rampMin", "rampMax", "scale", "brightness", "size", "sizeByPower", "day", "flicker", "flickerSpeed"],
-          },
         ],
       });
+      const age = (at: Date | null) => at ? `${at.toISOString().slice(5, 16).replace("T", " ")} UTC` : "none";
       editor.register("performance", {
         stats: () => {
           const s = globe.stats();
@@ -468,7 +438,9 @@ function start() {
             "Frame, CPU": `${s.frameMs.toFixed(1)} ms`,
             "Texture memory": `${s.textureMB.toFixed(0)} MB`,
             "Detail tiles": s.detail ? "loaded" : "loading",
-            "ERA5 hours": globe.field.meta ? globe.field.meta.frames.length : "loading",
+            "Clouds": age(globe.weather().clouds),
+            "Wind to": age(globe.weather().wind),
+            "Currents to": age(globe.weather().currents),
             "Data on the CPU": `${s.dataMB.toFixed(1)} MB`,
           };
         },

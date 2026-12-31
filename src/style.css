@@ -510,6 +510,13 @@ body {
   cursor: default;
 }
 
+/* Live and Replay, side by side */
+.clock {
+  display: flex;
+  justify-content: flex-end;
+  gap: 1.2em;
+}
+
 /* A stepper: its name, then the value between buttons that step it down and up */
 .stepper {
   display: flex;

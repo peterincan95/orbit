@@ -77,6 +77,9 @@ export class TileSet {
   fadeRow = 0;
   pageRow = 0;
 
+  /** Goes up when the set moves to another folder: tiles asked for before are dropped */
+  private round = 0;
+
   constructor(private renderer: WebGLRenderer, readonly name: string, private format: TileFormat,
     private slots: number, private wake: () => void) {
     this.slots = Math.min(Math.max(8, slots), 254);
@@ -109,10 +112,27 @@ export class TileSet {
 
   /** Where the tiles are: set by load */
   private path = "tiles/";
+  private folder = "";
+
+  /** Moves to another folder of the same tiles (another month's colour), dropping what's loaded */
+  switchTo(folder: string) {
+    if (folder === this.folder) return;
+    this.folder = folder;
+    if (!this.ready) return;
+    this.round++;
+    this.queue = [];
+    this.loading.clear();
+    for (const t of this.arrived) t.images.forEach((image) => image.close());
+    this.arrived = [];
+    this.resident.clear();
+    this.bySlot.fill(null);
+    this.reset();
+  }
 
   async load(path: string) {
     this.path = path;
-    const index = (await (await fetch(`${path}${this.name}/index.json`)).json()) as Index;
+    this.folder ||= this.name;
+    const index = (await (await fetch(`${path}${this.folder}/index.json`)).json()) as Index;
     this.first = index.first;
     this.last = index.last;
     for (const [level, bits] of Object.entries(index.levels)) {
@@ -183,14 +203,17 @@ export class TileSet {
     while (this.loading.size < 6 && this.queue.length && !this.disposed) {
       const t = this.queue.shift()!;
       const k = key(t.level, t.col, t.row);
+      const round = this.round;
       this.loading.add(k);
       this.fetchTile(t.level, t.col, t.row)
         .then((images) => {
-          if (!this.disposed) this.arrived.push({ ...t, images });
+          if (this.disposed || round !== this.round) images.forEach((image) => image.close());
+          else this.arrived.push({ ...t, images });
           this.wake();
         })
         .catch(() => undefined)
         .finally(() => {
+          if (round !== this.round) return;
           this.loading.delete(k);
           this.pump();
         });
@@ -198,7 +221,7 @@ export class TileSet {
   }
 
   private async fetchTile(level: number, col: number, row: number) {
-    const response = await fetch(`${this.path}${this.name}/${level}/${row}/${col}.webp`);
+    const response = await fetch(`${this.path}${this.folder}/${level}/${row}/${col}.webp`);
     if (!response.ok) throw new Error(response.statusText);
     const options: ImageBitmapOptions = { premultiplyAlpha: "none", colorSpaceConversion: "none" };
     const top = await createImageBitmap(await response.blob(), options);

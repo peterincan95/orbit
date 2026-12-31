@@ -1,13 +1,15 @@
 // Stage 2 of `npm run textures`: compress the raw tiles from prep_textures.py
 // to KTX2 (ETC1S), which stays compressed in graphics memory. One worker per
-// core. `node scripts/encode_textures.mjs sea sky` redoes only those sets.
+// core. `node scripts/encode_textures.mjs sea sky` redoes only those sets;
+// `--months` compresses the 12 months' colour (scripts/prep_months.py) instead.
 import { readFileSync, writeFileSync, mkdirSync, statSync } from "node:fs";
 import { availableParallelism } from "node:os";
 import { fileURLToPath } from "node:url";
 import { Worker, isMainThread, parentPort } from "node:worker_threads";
 
-const CACHE = new URL("../.cache/textures/", import.meta.url);
-const OUT = new URL("../public/textures/", import.meta.url);
+const MONTHS = process.argv.includes("--months");
+const CACHE = new URL(MONTHS ? "../.cache/months/" : "../.cache/textures/", import.meta.url);
+const OUT = new URL(MONTHS ? "../public/textures/months/" : "../public/textures/", import.meta.url);
 
 // srgb: colour data; the others are plain numbers. quality 1-255.
 const SETS = {
@@ -18,7 +20,7 @@ const SETS = {
 };
 
 if (isMainThread) {
-  const only = process.argv.slice(2);
+  const only = process.argv.slice(2).filter((arg) => !arg.startsWith("--"));
   const jobs = JSON.parse(readFileSync(new URL("manifest.json", CACHE), "utf8"))
     .filter((job) => !only.length || only.includes(job.set));
   mkdirSync(OUT, { recursive: true });
@@ -28,7 +30,7 @@ if (isMainThread) {
   const workers = Math.min(total, Math.max(1, Math.min(8, availableParallelism() - 2)));
   console.log(`[encode] 0/${total} images, ${workers} workers`);
   for (let i = 0; i < workers; i++) {
-    const worker = new Worker(fileURLToPath(import.meta.url));
+    const worker = new Worker(fileURLToPath(import.meta.url), { argv: process.argv.slice(2) });
     const next = () => { const job = jobs.shift(); job ? worker.postMessage(job) : worker.terminate(); };
     worker.on("message", ({ name, size }) => {
       done++; bytes += size;

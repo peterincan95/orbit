@@ -1,0 +1,6 @@
+boto3
+copernicusmarine>=2.4
+eccodes
+netCDF4
+numpy
+pillow

@@ -9,6 +9,7 @@ export const CONFIG = {
     zoom: 0, // 0–1, start view in the globe view: 0 = whole globe, 1 = globe fills the screen
     fieldOfView: 28, // degrees, 8–60, lower is flatter
     margin: 0.16, // 0–0.6, empty space around the globe at the lowest zoom
+    tilt: 23.4, // degrees, -45 to 45, how far the globe leans to the right in the globe view (the Earth's own tilt is 23.4)
     maxLatitude: 85, // degrees, 0–89, how near a pole the view can go
   },
 
@@ -73,7 +74,7 @@ export const CONFIG = {
   orbit: {
     // A fixed path round the globe: a great circle tilted to the equator
     inclination: 45, // degrees, 0–90, the path's tilt to the equator
-    node: -90, // degrees, -180 to 180, the longitude where the path crosses the equator going north
+    node: 157, // degrees, -180 to 180, where the path crosses the equator going north, east of the point under the sun
     start: 60, // degrees, 0–360, where on the path it starts, from that crossing
     look: 0, // degrees, -180 to 180, where it looks, from the way it's going (0 = ahead, 90 = to the right)
     sunrise: 79, // degrees, 0–120, the sun's angle from overhead at the horizon ahead at the start; more is darker (0 = start where set)
@@ -83,9 +84,7 @@ export const CONFIG = {
   },
 
   sun: {
-    time: "2024-10-10T04:15:00Z", // UTC
     smoothing: 0.11, // seconds, 0–2, how the sun eases to a time set with the slider
-    dayOfYear: 284, // 1–365, the date the sun is set to (172 = 21 June, 355 = 21 December)
     visible: true,  // the sun's disc in the sky (its glow in the air stays)
     intensity: 15.6, // 0–40
     color: "#fff4e6",
@@ -94,12 +93,21 @@ export const CONFIG = {
     discBrightness: 90, // 0–400
   },
 
+  // The live clock and weather
+  live: {
+    crossfade: 3, // seconds, 0–10, from one cloud picture to the next
+    replaySpeed: 0.25, // hours per second, 0.05–2, how fast the last 24 hours play
+    ease: 2, // seconds, 0–6, how the sun moves on going live or replaying
+    checkEvery: 300, // seconds, 30–3600, between looks for new weather
+  },
+
   land: {
     brightness: 1.5, // 0–4
     saturation: 1.05, // 0–2
     contrast: 1.05, // 0.5–2
     tint: "#ffffff",
     relief: 1.9, // 0–5, strength of terrain shading
+    monthFade: 1.5, // seconds, 0–6, the crossfade from one month's colour to the next
   },
 
   ocean: {
@@ -128,10 +136,8 @@ export const CONFIG = {
     shadow: 0.6, // 0–1, darkness of shadows on the surface
     relief: 1.6, // 0–5, strength of shading within the clouds
     driftSpeed: 0.02, // degrees per second, -0.5 to 0.5, the still map near the poles
-    // Satellite clouds: a day of weather, 9–10 Oct 2024 (scripts/prep_storms.py)
+    // Satellite clouds, from the live feed (feed/build.py)
     satellite: true, // off: the still cloud map everywhere
-    startTime: "2024-10-10T00:00:00Z", // UTC, where the day's loop starts
-    hoursPerSecond: 0.25, // 0–2, how fast the day plays
     clearAt: 283, // kelvin, 230–300, cloud tops warmer than this are clear
     solidAt: 236, // kelvin, 200–280, colder than this are solid cloud
     detail: 14, // kelvin, 0–40, strength of the fine detail added to the satellite clouds
@@ -145,13 +151,14 @@ export const CONFIG = {
     brightness: 14, // 0–40
     size: 0.0108, // Earth radii, 0.001–0.03, the glow round a flash (0.006 is about 40 km)
     decay: 0.028, // seconds, 0.02–0.3, how fast each stroke fades
-    tropics: 35, // degrees of latitude, 0–90, where storms flash half as often as at the equator, falling off fast beyond (0 = the same everywhere)
+    tropics: 35, // degrees of latitude, 0–90, from the middle of the storms' belt, where they flash half as often, falling off fast beyond (0 = the same everywhere)
+    season: 0.5, // 0–1, how far that belt follows the sun north and south over the year (0 = stays at the equator)
     color: "#b4c4fe",
   },
 
   aurora: {
     visible: true,
-    kp: 4.5, // 0–9, storm strength: the oval grows towards the equator (the real storm reached 8.7 late on 10 Oct)
+    kp: 4.5, // 0–9, storm strength: the oval grows towards the equator
     brightness: 1.26, // 0–5
     speed: 3.06, // 0–5, how fast the curtains move
     green: "#3dff7a",
@@ -184,7 +191,7 @@ export const CONFIG = {
     ozone: 1, // 0–4, deepens the blue at twilight
   },
 
-  // Data: a day of ERA5 wind, keeping time with the clouds (scripts/prep_era5.py)
+  // Data: the wind 10 m up, from the live feed (NOAA GFS)
   wind: {
     visible: false, // in the Layers menu
     color: "#adebff",
@@ -202,7 +209,7 @@ export const CONFIG = {
     antialias: 4, // samples per pixel, 0–8, smoothing the lines (0: off)
   },
 
-  // Ocean surface currents, 10 Oct 2024 daily mean (scripts/prep_ocean.py): streams like the wind's
+  // Ocean surface currents, from the live feed (Copernicus Marine): streams like the wind's
   currents: {
     visible: false, // in the Layers menu
     color: "#8f93ff",
@@ -218,39 +225,6 @@ export const CONFIG = {
     horizonThinning: 1, // 0–3, fewer particles where the sea is seen edge-on
     height: 0.0005, // Earth radii, 0–0.02
     antialias: 4, // samples per pixel, 0–8, smoothing the lines (0: off)
-  },
-
-  // Phytoplankton: modelled surface chlorophyll, 10 Oct 2024 (scripts/prep_ocean.py)
-  plankton: {
-    visible: false, // in the Layers menu
-    colormap: [[0, "#10173a"], [0.3, "#1b3a72"], [0.55, "#1f7d9f"], [0.75, "#3cc3c0"], [0.9, "#a6f2d8"], [1, "#f2fff8"]],
-    reverseColormap: false,
-    rampMin: 0.05, // mg/m³, 0.01–20
-    rampMax: 7.24, // mg/m³, 0.01–20
-    scale: "log",
-    curve: [[0, 0], [0.2602, 0.7424], [1, 1]], // the custom scale's curve
-    opacity: 1, // 0–1, how much the ramp's colour replaces the sea's
-    brightness: 0.4, // 0–1, the ramp's colours as sea: 1 is as bright as white paper
-    glow: 6.2, // 0–10, the blooms' own light
-    night: 1.62, // 0–2, the glow on the night side, against the day's
-    clarity: 0.72, // 0–1, how much the haze thins over it, so its colours read
-  },
-
-  // Wildfire hotspots: NASA FIRMS VIIRS, 22 Jun 2023 (scripts/prep_fires.py)
-  fires: {
-    visible: false, // in the Layers menu
-    colormap: [[0, "#4a0600"], [0.3, "#b31b00"], [0.6, "#ff5a00"], [0.85, "#ffa53a"], [1, "#fff1c9"]],
-    reverseColormap: false,
-    rampMin: 1, // MW of fire radiative power, 0.1–1000
-    rampMax: 878.1, // MW, 0.1–1000
-    scale: "log",
-    curve: [[0, 0], [1, 1]], // the custom scale's curve
-    brightness: 4, // 0–40
-    size: 1.5, // px, 0.5–12, a fire on the ramp's low end
-    sizeByPower: 1.05, // 0–5, how much bigger the ramp's high end is
-    day: 0.5, // 0–1, brightness on the day side
-    flicker: 0.7,  // 0–1
-    flickerSpeed: 2.9, // 0–10
   },
 
   borders: {

@@ -1,9 +1,7 @@
-// A day of ERA5 wind on a latitude-longitude grid, hour by hour
-// (scripts/prep_era5.py): 2 bytes a cell, wind east and wind north. It keeps
-// time with the satellite clouds (same hours): two hours at a time, blended,
-// and the clouds' clock waits for the next hour here as it does for its own.
-// Only the wind streams (streams.ts) read it, on the CPU.
-import { CONFIG } from "../config.js";
+// Flows on a latitude-longitude grid that change with time: the wind (GFS) and
+// the ocean's surface currents (Copernicus Marine), a frame every 3 hours from
+// the live feed (feed.ts). The two frames either side of the time shown are kept
+// on the CPU and blended; the streams (streams.ts) read them.
 
 export interface FieldGrid {
   width: number;
@@ -16,13 +14,6 @@ export interface FieldGrid {
   latStep: number;
 }
 
-export interface FieldMeta extends FieldGrid {
-  source: string;
-  times: string[];
-  frames: string[];
-  wind: { units: string; min: number; max: number };
-}
-
 /** Something that moves the streams: a flow in m/s east and north at a place */
 export interface Flow {
   /** Whether it can be read yet */
@@ -31,7 +22,7 @@ export interface Flow {
   flowAt(lon: number, lat: number, out: [number, number]): boolean;
 }
 
-export async function bytes(url: string): Promise<Uint8Array> {
+async function bytes(url: string): Promise<Uint8Array> {
   const response = await fetch(url);
   if (!response.ok) throw new Error(`${url}: ${response.status}`);
   const raw = new Uint8Array(await response.arrayBuffer());
@@ -42,7 +33,7 @@ export async function bytes(url: string): Promise<Uint8Array> {
 }
 
 /** Bilinear on a grid wrapping east-west: the cells' corners and weights for a place */
-export function cellOf(g: FieldGrid, lon: number, lat: number) {
+function cellOf(g: FieldGrid, lon: number, lat: number) {
   const x = ((((lon - g.lon0) / g.lonStep) % g.width) + g.width) % g.width;
   const y = Math.min(g.height - 1.001, Math.max(0, (lat - g.lat0) / g.latStep));
   const x0 = Math.floor(x), y0 = Math.floor(y);
@@ -50,111 +41,126 @@ export function cellOf(g: FieldGrid, lon: number, lat: number) {
   return { i00: y0 * g.width + x0, i10: y0 * g.width + x1, i01: (y0 + 1) * g.width + x0, i11: (y0 + 1) * g.width + x1, fx: x - x0, fy: y - y0 };
 }
 
-export class WindField implements Flow {
-  meta: FieldMeta | null = null;
-  bytes = 0;
-  private path = "";
-  /** The two hours on hand, and which hour each holds (-1 for none) */
-  private data: [Uint8Array, Uint8Array] = [new Uint8Array(0), new Uint8Array(0)];
-  private slots = [-1, -1];
-  /** The two slots in use now, and how far from the first to the second */
-  private frame: [number, number, number] = [0, 1, 0];
-  private fetched = new Map<number, Promise<Uint8Array>>();
-  private loading = new Set<number>();
-  private range: [number, number] = [-40, 40];
-  private broken = false;
+const RETRY = 30000;   // ms, before a frame that failed is asked for again
 
-  constructor(private wake: () => void) {}
+abstract class TimedField<Data extends ArrayBufferView, Meta extends FieldGrid> implements Flow {
+  protected meta: Meta | null = null;
+  private frames: { at: number; url: string }[] = [];
+  private loaded = new Map<string, Data>();
+  private loading = new Set<string>();
+  private failed = new Map<string, number>();
+  /** The frames in use, and how far from the first to the second */
+  protected pair: [Data, Data, number] | null = null;
 
-  /** Whether both hours are on hand, so the wind can be read */
-  get ready() { return this.slots[0] >= 0 && this.slots[1] >= 0; }
-  /** Whether anything shows it, so its hours are worth fetching and waiting for */
-  get wanted() { return !!this.meta && CONFIG.wind.visible; }
+  constructor(private wanted: () => boolean, private wake: () => void) {}
 
-  async load(path: string) {
-    this.path = path;
-    const meta = (await (await fetch(`${path}meta.json`)).json()) as FieldMeta;
+  protected abstract unpack(raw: Uint8Array): Data;
+  abstract flowAt(lon: number, lat: number, out: [number, number]): boolean;
+
+  get ready() { return !!this.pair; }
+  get bytes() { return [...this.loaded.values()].reduce((sum, data) => sum + data.byteLength, 0); }
+  /** When the newest frame is for, or null */
+  get newest() { return this.frames.length ? new Date(this.frames[this.frames.length - 1].at) : null; }
+
+  set(meta: Meta & { frames: { time: string; file: string }[] }, path: string) {
     this.meta = meta;
-    this.range = [meta.wind.min, meta.wind.max];
+    this.frames = meta.frames.map((frame) => ({ at: Date.parse(frame.time), url: path + frame.file }));
     this.wake();
   }
 
-  /** The hour (fractional, from the first) for a time, wrapped round the day */
-  private hourOf(time: Date) {
-    const meta = this.meta!, count = meta.frames.length;
-    const hours = (time.getTime() - Date.parse(meta.times[0])) / 3600000;
-    return Number.isFinite(hours) ? ((hours % count) + count) % count : 0;
+  /** The frames either side of a time, and how far it is between them */
+  private around(time: number): [number, number, number] {
+    const last = this.frames.length - 1;
+    let i = this.frames.findIndex((frame) => frame.at > time) - 1;
+    if (i === -2) return [last, last, 0];
+    i = Math.max(0, i);
+    const a = this.frames[i], b = this.frames[Math.min(i + 1, last)];
+    return [i, Math.min(i + 1, last), b.at > a.at ? Math.min(1, Math.max(0, (time - a.at) / (b.at - a.at))) : 0];
   }
 
-  /** Whether an hour is on hand (or nothing needs it, or the data failed to load) */
-  has(frame: number) {
-    if (!this.wanted || this.broken) return true;
-    const count = this.meta!.frames.length;
-    return this.slots.includes(((frame % count) + count) % count);
+  /** Whether a time can be shown (or nothing needs it, or its frames can't be had) */
+  has(time: number) {
+    if (!this.wanted() || !this.frames.length) return true;
+    return this.around(time).slice(0, 2).every((i) => this.loaded.has(this.frames[i].url) || this.failed.has(this.frames[i].url));
   }
 
-  private fetchFrame(frame: number) {
-    const meta = this.meta!;
-    frame %= meta.frames.length;
-    let job = this.fetched.get(frame);
-    if (!job) {
-      job = bytes(`${this.path}${meta.frames[frame]}`);
-      job.catch(() => this.fetched.delete(frame));   // tried again when next needed
-      this.fetched.set(frame, job);
-    }
-    return job;
-  }
-
-  /** Puts an hour in its slot (hour % 2) */
-  private take(frame: number) {
-    const meta = this.meta!;
-    frame %= meta.frames.length;
-    const slot = frame % 2;
-    if (this.slots[slot] === frame || this.loading.has(frame)) return;
-    this.loading.add(frame);
-    this.fetchFrame(frame).then((data) => {
-      this.data[slot] = data;
-      this.bytes = this.data[0].byteLength + this.data[1].byteLength;
-      this.slots[slot] = frame;
-      this.fetched.delete(frame);   // the loop comes round again in a while
+  private want(i: number) {
+    const url = this.frames[i].url;
+    if (this.loaded.has(url) || this.loading.has(url) || Date.now() - (this.failed.get(url) ?? 0) < RETRY) return;
+    this.loading.add(url);
+    bytes(url).then((raw) => {
+      this.loaded.set(url, this.unpack(raw));
+      this.failed.delete(url);
       this.wake();
     }).catch((error) => {
-      this.broken = true;   // the clouds stop waiting for it
-      console.error(error);
-    }).finally(() => this.loading.delete(frame));
+      this.failed.set(url, Date.now());
+      console.warn(error);
+    }).finally(() => this.loading.delete(url));
   }
 
-  /** Wind in m/s at a place: the two hours on hand, each bilinear, blended */
+  /** Follows a time, fetching a frame ahead. */
+  update(time: number) {
+    if (!this.frames.length || !this.wanted()) return;
+    const [i, j, f] = this.around(time);
+    const ahead = Math.min(j + 1, this.frames.length - 1);
+    for (const k of [i, j, ahead]) this.want(k);
+    const a = this.loaded.get(this.frames[i].url), b = this.loaded.get(this.frames[j].url);
+    // Until they arrive the flow stays as it was
+    if (a && b) this.pair = [a, b, f];
+    else if (a || b) this.pair ??= [(a ?? b)!, (a ?? b)!, 0];
+    const keep = new Set([i, j, ahead].map((k) => this.frames[k].url));
+    if (a && b) for (const url of this.loaded.keys()) if (!keep.has(url)) this.loaded.delete(url);
+  }
+
+  protected cell(lon: number, lat: number) { return cellOf(this.meta!, lon, lat); }
+}
+
+/** Wind 10 m up: 2 bytes a cell, east and north, across meta's range */
+export class WindField extends TimedField<Uint8Array, FieldGrid & { min: number; max: number }> {
+  protected unpack(raw: Uint8Array) { return raw; }
+
   flowAt(lon: number, lat: number, out: [number, number]) {
-    const { i00, i10, i01, i11, fx, fy } = cellOf(this.meta!, lon, lat);
-    const [lo, hi] = this.range, scale = (hi - lo) / 255;
-    const [sa, sb, f] = this.frame;
+    const { i00, i10, i01, i11, fx, fy } = this.cell(lon, lat);
+    const { min, max } = this.meta!, scale = (max - min) / 255;
+    const [first, second, f] = this.pair!;
     for (let c = 0; c < 2; c++) {
       let value = 0;
       for (let s = 0; s < 2; s++) {
         const weight = s === 0 ? 1 - f : f;
         if (weight === 0) continue;
-        const d = this.data[s === 0 ? sa : sb];
+        const d = s === 0 ? first : second;
         const a = d[i00 * 2 + c], b = d[i10 * 2 + c], e = d[i01 * 2 + c], g = d[i11 * 2 + c];
         const top = a + (b - a) * fx, bottom = e + (g - e) * fx;
         value += (top + (bottom - top) * fy) * weight;
       }
-      out[c] = lo + value * scale;
+      out[c] = min + value * scale;
     }
     return true;
   }
+}
 
-  /** Follows the clouds' time, fetching hours ahead. */
-  update(time: Date | null) {
-    if (!this.meta || !this.wanted) return;
-    const count = this.meta.frames.length;
-    const hour = this.hourOf(time ?? new Date(CONFIG.clouds.startTime));
-    const now = Math.floor(hour), next = (now + 1) % count;
-    this.take(now);
-    this.take(next);
-    void this.fetchFrame(now + 2).catch(() => undefined);   // on hand for the hour after
-    const slots = this.slots;
-    if (slots.includes(now) && slots.includes(next)) this.frame = [now % 2, next % 2, hour - now];
-    else if (slots.includes(now)) this.frame = [now % 2, now % 2, 0];
+const NO_SEA = -32768;
+
+/** Surface currents: 2 int16 a cell, east and north in mm/s, with no value on land */
+export class CurrentField extends TimedField<Int16Array, FieldGrid> {
+  protected unpack(raw: Uint8Array) { return new Int16Array(raw.buffer, raw.byteOffset, raw.byteLength / 2); }
+
+  flowAt(lon: number, lat: number, out: [number, number]) {
+    const { i00, i10, i01, i11, fx, fy } = this.cell(lon, lat);
+    const [first, second, f] = this.pair!;
+    const corners = [i00, i10, i01, i11], weights = [(1 - fx) * (1 - fy), fx * (1 - fy), (1 - fx) * fy, fx * fy];
+    let east = 0, north = 0, total = 0;
+    for (let k = 0; k < 4; k++) {
+      const i = corners[k] * 2;
+      if (first[i] === NO_SEA || second[i] === NO_SEA) continue;
+      east += (first[i] + (second[i] - first[i]) * f) * weights[k];
+      north += (first[i + 1] + (second[i + 1] - first[i + 1]) * f) * weights[k];
+      total += weights[k];
+    }
+    // Over half the weight on land: the coast is here
+    if (total < 0.5) return false;
+    out[0] = east / total / 1000;
+    out[1] = north / total / 1000;
+    return true;
   }
 }

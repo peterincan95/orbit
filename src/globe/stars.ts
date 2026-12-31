@@ -54,6 +54,12 @@ export class Stars {
     this.points.renderOrder = 0;
   }
 
+  /** Turns the sky: the Earth's angle against the stars, in degrees */
+  turnTo(angle: number) {
+    this.points.rotation.y = (-angle * Math.PI) / 180;
+    this.points.updateMatrixWorld();
+  }
+
   refresh(pixelRatio: number) {
     const { uniforms } = this.points.material;
     uniforms.size.value = Math.max(0.5, CONFIG.stars.size * pixelRatio);

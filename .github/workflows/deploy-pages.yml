@@ -37,6 +37,7 @@ jobs:
       - run: npm run build
         env:
           VITE_TILES_URL: https://orbit-data.peteratwoodmaps.com/2026-12/
+          VITE_FEED_URL: https://orbit-data.peteratwoodmaps.com/live/
 
       - uses: actions/configure-pages@v5
 

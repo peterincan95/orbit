@@ -1,24 +1,19 @@
-// A day of real weather (scripts/prep_storms.py): satellite clouds looping hour
-// by hour, lightning flashing in the coldest storm tops, and the aurora round
-// the magnetic poles. Everything is drawn in the earth shader; this sets its
-// uniforms. Two cloud frames are on the GPU at a time, this hour's and the next,
-// in the two layers of one array texture; the hour after that is decoded ahead.
+// The live clouds (feed.ts): the newest satellite picture, crossfading to the next
+// when it arrives, or the last 24 hours replayed; lightning flashing in the
+// coldest storm tops, and the aurora round the magnetic poles. Everything is
+// drawn in the earth shader; this sets its uniforms. Two pictures are on the GPU
+// at a time, in the two layers of one array texture.
 import { DataArrayTexture, Vector3, Vector4, type WebGLRenderer } from "three";
 import { CONFIG } from "../config.js";
-import { DEG } from "./geo";
+import type { CloudFrame, Latest } from "./feed";
+import { DEG, sunPlace } from "./geo";
 
 export const MAX_FLASHES = 24;
 
-interface StormMeta {
-  times: string[];
-  frames: string[];
-  /** Per frame: [lon, lat, weight] of each 0.5° cell with storm tops */
-  cores: [number, number, number][][];
-  width: number;
-  height: number;
-  north: number;
-  south: number;
-}
+/** [lon, lat, weight] of each 0.5° cell with storm tops */
+type Core = [number, number, number];
+interface Picture { bitmap: ImageBitmap; cores: Core[] }
+interface Held { url: string; at: number; cores: Core[] }
 
 interface Flash {
   dir: Vector3;
@@ -48,46 +43,59 @@ export class Storms {
     auroraGreen: { value: new Vector3() },
     auroraRed: { value: new Vector3() },
   };
-  meta: StormMeta | null = null;
   bytes = 0;
   private handle: WebGLTexture | null = null;
-  private slots = [-1, -1];                     // which frame each layer holds
-  private decoded = new Map<number, Promise<ImageBitmap>>();
-  private hour = 0;                             // the clock, in frames
+  private frames: CloudFrame[] = [];
+  private path = "";
+  /** What each layer holds */
+  private held: [Held | null, Held | null] = [null, null];
+  /** The layer shown, and how far it is towards the other */
+  private active = 0;
+  private mix = 0;
+  /** A crossfade to the other layer: how far through its time it is, 0–1 */
+  private fadeAt: number | null = null;
+  /** 0–1: from the still cloud map to the satellites', the first time */
+  private arrived = 0;
+  /** The replay: its frames, the one it has reached, and the time it shows (null until its first is up) */
+  private play: { frames: CloudFrame[]; i: number; at: number | null } | null = null;
+  private decoded = new Map<string, Promise<Picture>>();
   private flashes: Flash[] = [];
   private spawnDebt = 0;
   private cumulative: number[] = [];
-  private coresFor = -1;
-  private tropicsFor = -1;
+  private coresFor = "";
+  private retryAt = 0;
   private disposed = false;
 
-  /** Something else that keeps time with the clouds: they wait at each hour until it has that hour */
-  waitFor: (hour: number) => boolean = () => true;
+  /** Something else that keeps time with the replay: it waits until that has the time */
+  waitFor: (time: number) => boolean = () => true;
+  /** Called when the replay reaches the newest picture */
+  ended: () => void = () => undefined;
 
   constructor(private renderer: WebGLRenderer, private wake: () => void) {}
 
-  async load(path: string) {
-    const meta = (await (await fetch(`${path}meta.json`)).json()) as StormMeta;
-    if (this.disposed) return;
-    this.meta = meta;
-    const fade = Math.min(meta.north, -meta.south);
+  /** Takes the feed's list of pictures. The newest shows as soon as it's loaded. */
+  set(clouds: NonNullable<Latest["clouds"]>, path: string) {
+    this.frames = clouds.frames;
+    this.path = path;
+    const edge = Math.min(clouds.north, -clouds.south);
     // The satellites see the far north and south at a low angle: the still map takes over from about 65°
-    this.uniforms.cloudCover.value = [Math.sin((fade - 8) * DEG), Math.sin((fade - 4) * DEG)];
-    this.createTexture(meta.width, meta.height);
-    this.hour = this.startHour();
-    const first = Math.floor(this.hour);
-    await Promise.all([this.upload(first, first % 2), this.upload((first + 1) % meta.frames.length, (first + 1) % 2)]);
-    this.prefetch(first + 2);
-    this.uniforms.cloudFrame.value[3] = 1;
+    this.uniforms.cloudCover.value = [Math.sin((edge - 8) * DEG), Math.sin((edge - 4) * DEG)];
+    if (!this.handle) this.createTexture(clouds.width, clouds.height);
     this.wake();
   }
 
-  /** Where the loop starts: the hour in CONFIG.clouds.startTime, if it's in the day */
-  private startHour() {
-    const meta = this.meta!;
-    const start = Date.parse(CONFIG.clouds.startTime);
-    const hours = (start - Date.parse(meta.times[0])) / 3600000;
-    return Number.isFinite(hours) ? ((hours % meta.frames.length) + meta.frames.length) % meta.frames.length : 0;
+  /** The newest picture, up and shown: for the opening, so the page doesn't start without it */
+  async first() {
+    const newest = this.frames[this.frames.length - 1];
+    if (!newest) return;
+    this.uploading = true;
+    try {
+      await this.upload(newest, 0);
+      this.arrived = 1;
+    } finally {
+      this.uploading = false;
+      this.wake();
+    }
   }
 
   private createTexture(width: number, height: number) {
@@ -109,25 +117,28 @@ export class Storms {
     properties.__webglInit = true;
   }
 
-  private decode(frame: number) {
-    const meta = this.meta!;
-    frame %= meta.frames.length;
-    let bitmap = this.decoded.get(frame);
-    if (!bitmap) {
-      bitmap = fetch(`data/storms/${meta.frames[frame]}`)
-        .then((response) => response.blob())
-        .then((blob) => createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" }));
-      this.decoded.set(frame, bitmap);
+  private decode(frame: CloudFrame) {
+    let picture = this.decoded.get(frame.image);
+    if (!picture) {
+      const get = async (name: string) => {
+        const response = await fetch(this.path + name);
+        if (!response.ok) throw new Error(`${name}: ${response.status}`);
+        return response;
+      };
+      picture = Promise.all([
+        get(frame.image).then((response) => response.blob())
+          .then((blob) => createImageBitmap(blob, { premultiplyAlpha: "none", colorSpaceConversion: "none" })),
+        get(frame.storms).then((response) => response.json() as Promise<Core[]>),
+      ]).then(([bitmap, cores]) => ({ bitmap, cores }));
+      picture.catch(() => this.decoded.delete(frame.image));   // tried again when next needed
+      this.decoded.set(frame.image, picture);
     }
-    return bitmap;
+    return picture;
   }
 
-  private prefetch(frame: number) {
-    void this.decode(frame).catch(() => this.decoded.delete(frame % this.meta!.frames.length));
-  }
-
-  private async upload(frame: number, slot: number) {
-    const bitmap = await this.decode(frame);
+  private async upload(frame: CloudFrame, slot: number) {
+    const { bitmap, cores } = await this.decode(frame);
+    this.decoded.delete(frame.image);
     if (this.disposed || !this.handle) return;
     const gl = this.renderer.getContext() as WebGL2RenderingContext;
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.handle);
@@ -138,10 +149,102 @@ export class Storms {
     gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
     gl.bindTexture(gl.TEXTURE_2D_ARRAY, null);
     this.renderer.resetState();
-    this.slots[slot] = frame % this.meta!.frames.length;
-    // Done with it: the loop comes round again in a while
-    this.decoded.delete(frame % this.meta!.frames.length);
+    this.held[slot] = { url: frame.image, at: Date.parse(frame.time), cores };
     bitmap.close();
+  }
+
+  /** Asks for a picture in the layer that isn't shown. Returns whether it's there. */
+  private bring(frame: CloudFrame) {
+    const spare = 1 - this.active;
+    if (this.held[spare]?.url === frame.image) return true;
+    if (!this.uploading && Date.now() > this.retryAt) {
+      this.uploading = true;
+      this.held[spare] = null;
+      this.upload(frame, spare)
+        .catch((error) => {
+          this.retryAt = Date.now() + 10000;
+          console.warn(error);
+        })
+        .finally(() => {
+          this.uploading = false;
+          this.wake();
+        });
+    }
+    return false;
+  }
+
+  /** Crossfades to a picture, over CONFIG.live.crossfade. Returns whether it's the one shown. */
+  private fadeTo(frame: CloudFrame, dt: number, calm: boolean) {
+    if (this.fadeAt === null) {
+      if (this.held[this.active]?.url === frame.image) return true;
+      if (!this.bring(frame)) return false;
+      this.fadeAt = 0;
+    }
+    // (one already under way finishes first: there are only two layers)
+    this.fadeAt = calm ? 1 : Math.min(1, this.fadeAt + dt / Math.max(0.05, CONFIG.live.crossfade));
+    this.mix = this.fadeAt * this.fadeAt * (3 - 2 * this.fadeAt);
+    if (this.fadeAt >= 1) {
+      this.active = 1 - this.active;
+      this.fadeAt = null;
+      this.mix = 0;
+    }
+    return false;
+  }
+
+  /** Plays the last 24 hours, from the oldest picture to the newest. Returns the time it starts at. */
+  replay() {
+    const frames = this.frames.slice();
+    if (frames.length < 2 || !this.handle) return null;
+    this.leaveBlend();
+    this.play = { frames, i: 0, at: null };
+    this.wake();
+    return Date.parse(frames[0].time);
+  }
+
+  /** Back to the newest picture. */
+  live() {
+    if (!this.play) return;
+    this.leaveBlend();
+    this.play = null;
+    this.wake();
+  }
+
+  /** Part way between two pictures of the replay: carries on to the second as a crossfade */
+  private leaveBlend() {
+    if (this.play && this.play.at !== null && this.fadeAt === null && this.mix > 0) {
+      this.fadeAt = 0.5 - Math.sin(Math.asin(1 - 2 * this.mix) / 3);
+    }
+  }
+
+  private advance(dt: number, calm: boolean) {
+    const play = this.play;
+    if (!play) {
+      const newest = this.frames[this.frames.length - 1];
+      return !this.fadeTo(newest, dt, calm);
+    }
+    const { frames } = play;
+    if (play.at === null) {
+      if (this.fadeTo(frames[0], dt, calm)) play.at = Date.parse(frames[0].time);
+      return true;
+    }
+    // Between picture i (shown) and the next: the clock waits for that, and for the wind
+    const next = frames[play.i + 1];
+    const from = Date.parse(frames[play.i].time), to = Date.parse(next.time);
+    if (this.bring(next) && this.waitFor(play.at)) {
+      play.at = Math.min(to, play.at + dt * CONFIG.live.replaySpeed * 3600000);
+      this.mix = (play.at - from) / (to - from);
+      if (frames[play.i + 2]) void this.decode(frames[play.i + 2]).catch(() => undefined);
+      if (play.at >= to) {
+        this.active = 1 - this.active;
+        this.mix = 0;
+        play.i++;
+        if (play.i === frames.length - 1) {
+          this.play = null;
+          this.ended();
+        }
+      }
+    }
+    return true;
   }
 
   private uploading = false;
@@ -170,57 +273,35 @@ export class Storms {
 
   /** Advances the clouds, the lightning and the aurora. Returns whether it wants frames. */
   update(seconds: number, dt: number, eye: Vector3, calm: boolean) {
-    const meta = this.meta;
-    const { clouds, aurora } = CONFIG;
+    const { aurora } = CONFIG;
     const u = this.uniforms;
     const fading = this.fade(dt, calm);
     const auroraShown = this.shown.aurora * this.shown.aurora * (3 - 2 * this.shown.aurora);
     u.auroraLook.value = [aurora.kp, aurora.brightness * auroraShown, seconds * aurora.speed, auroraShown > 0 ? 1 : 0];
-    if (!meta || !this.handle) return (aurora.visible && !calm) || fading;
-    const count = meta.frames.length;
-
-    // ---- The clouds' clock: it waits for the next hour to be on the GPU ----
-    const k = Math.floor(this.hour);
-    const next = (k + 1) % count;
-    const ready = this.slots[k % 2] === k && this.slots[next % 2] === next && this.waitFor(k) && this.waitFor(next);
-    if (ready && !calm) {
-      const before = this.hour;
-      this.hour = (this.hour + dt * clouds.hoursPerSecond) % count;
-      if (Math.floor(this.hour) !== Math.floor(before) && !this.uploading) {
-        // Into the next hour: the layer the old hour had takes the hour after
-        const k2 = Math.floor(this.hour), after = (k2 + 1) % count;
-        if (this.slots[after % 2] !== after) {
-          this.uploading = true;
-          this.upload(after, after % 2).finally(() => {
-            this.uploading = false;
-            this.prefetch(after + 1);
-            this.wake();
-          });
-        }
-      }
-    }
-    const k2 = Math.floor(this.hour), n2 = (k2 + 1) % count;
-    const steady = this.slots[k2 % 2] === k2 && this.slots[n2 % 2] === n2;
-    u.cloudFrame.value = [k2 % 2, n2 % 2, steady ? this.hour - k2 : 0, 1];
+    if (!this.frames.length || !this.handle) return (aurora.visible && !calm) || fading;
+    const changing = this.advance(dt, calm);
+    const a = this.active;
+    if (this.held[a] && this.arrived < 1) this.arrived = calm ? 1 : Math.min(1, this.arrived + dt / Math.max(0.05, CONFIG.live.crossfade));
+    u.cloudFrame.value = [a, 1 - a, this.mix, this.held[a] ? this.arrived : 0];
 
     // ---- Lightning ----
     this.updateFlashes(seconds, dt, eye, calm);
-    return !calm;
+    return !calm || changing;
   }
 
   private updateFlashes(seconds: number, dt: number, eye: Vector3, calm: boolean) {
-    const meta = this.meta!;
     const { lightning } = CONFIG;
     const u = this.uniforms;
-    const frame = Math.round(this.hour) % meta.frames.length;
-    const cores = meta.cores[frame];
-    if (this.coresFor !== frame || this.tropicsFor !== lightning.tropics) {
-      this.coresFor = frame;
-      this.tropicsFor = lightning.tropics;
-      // Most lightning is in the tropics: cold tops far from them (Antarctica's in October)
-      // seldom flash. Half as likely at `tropics` degrees, and falling away fast beyond
-      const reach = lightning.tropics;
-      const chance = (lat: number) => (reach > 0 ? Math.pow(0.5, (Math.abs(lat) / reach) ** 4) : 1);
+    const held = this.held[this.mix > 0.5 ? 1 - this.active : this.active];
+    const cores = held?.cores ?? [];
+    const key = `${held?.url} ${lightning.tropics} ${lightning.season}`;
+    if (this.coresFor !== key) {
+      this.coresFor = key;
+      // Most lightning is in the tropics, and moves north and south with the sun over the year.
+      // Cold tops far from there (Antarctica's) seldom flash: half as likely at `tropics`
+      // degrees from its middle, and falling away fast beyond
+      const reach = lightning.tropics, middle = held ? sunPlace(new Date(held.at)).lat * lightning.season : 0;
+      const chance = (lat: number) => (reach > 0 ? Math.pow(0.5, (Math.abs(lat - middle) / reach) ** 4) : 1);
       let sum = 0;
       this.cumulative = cores.map((core) => (sum += core[2] * chance(core[1])));
     }
@@ -283,16 +364,15 @@ export class Storms {
     this.uniforms.auroraRed.value.copy(hexToVector(aurora.red));
   }
 
-  /** The hour shown, as a time */
-  get time() {
-    if (!this.meta) return null;
-    return new Date(Date.parse(this.meta.times[0]) + this.hour * 3600000);
-  }
+  /** The time the replay shows, or null when it isn't playing yet or at all */
+  get replayTime() { return this.play?.at ?? null; }
+  /** When the newest picture was taken, or null */
+  get newest() { return this.frames.length ? new Date(this.frames[this.frames.length - 1].time) : null; }
 
   dispose() {
     this.disposed = true;
     if (this.handle) (this.renderer.getContext() as WebGL2RenderingContext).deleteTexture(this.handle);
-    for (const bitmap of this.decoded.values()) void bitmap.then((b) => b.close()).catch(() => undefined);
+    for (const bitmap of this.decoded.values()) void bitmap.then((p) => p.bitmap.close()).catch(() => undefined);
   }
 }
 

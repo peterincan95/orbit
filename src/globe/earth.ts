@@ -8,7 +8,6 @@ import { ATMOSPHERE_GLSL, INTEGRATE_GLSL, SUNLIGHT_GLSL, type Atmosphere } from 
 import { DEG } from "./geo";
 import { Pass } from "./pass";
 import { MAX_FLASHES, type Storms } from "./storms";
-import type { Plankton } from "./plankton";
 import type { GlobeTextures } from "./textures";
 
 const FRAGMENT = /* glsl */ `
@@ -33,6 +32,8 @@ uniform sampler2DArray dayCache, reliefCache, seaCache;
 uniform vec4 dayTiles, reliefTiles, seaTiles;
 uniform float tileBias;
 uniform float detailFade, baseReady;
+uniform sampler2D dayNext;   // the month's colour being changed to (textures.ts)
+uniform vec2 dayChange;      // how far to it, 0-1; how much of the colour's tiles shows
 
 uniform vec4 landLook;       // brightness, saturation, contrast, relief
 uniform vec3 landTint;
@@ -48,17 +49,11 @@ uniform vec3 lightsSwitch;   // variation, size (noise frequency on the unit sph
 uniform vec2 airLook;        // brightness, sky light
 uniform vec4 borderLook;     // rgb, opacity
 
-// Phytoplankton (plankton.ts): r the log of chlorophyll, colouring the sea through a lookup table
-uniform sampler2D planktonMap;
-uniform sampler2D planktonLook;   // 256 × 1: colour and opacity by chlorophyll
-uniform vec4 planktonGrid;        // u scale, u offset, v scale, v offset
-uniform float planktonShown;      // 0–1, as it fades
-uniform vec4 planktonLookOf;      // the ramp's colours as sea, glow, how much they thin the haze, glow at night
 uniform float lightsShown;     // 0–1, the city lights as they fade on and off
 
-// A day of satellite clouds (storms.ts): two hourly infrared frames, blended
+// The satellite clouds (storms.ts): two infrared pictures, blended
 uniform sampler2DArray cloudFrames;
-uniform vec4 cloudFrame;       // layer, next layer, blend, on
+uniform vec4 cloudFrame;       // layer, other layer, blend, on (0-1)
 uniform vec4 cloudSat;         // clear at (K), solid at (K), detail (K), detail scale
 uniform vec2 cloudCover;       // |sin latitude| where the data fades out: start, end
 uniform vec2 cloudSat2;        // moonlight on the clouds, unused
@@ -342,7 +337,9 @@ void main() {
   vec3 view = -rd;
 
   // ---- Land and sea ----
-  vec4 dayTexel = streamMap(textureGrad(dayMap, p, dx, dy), dayCache, dayTiles, p, dx, dy);
+  vec4 dayTexel = textureGrad(dayMap, p, dx, dy);
+  if (dayChange.x > 0.0) dayTexel = mix(dayTexel, textureGrad(dayNext, p, dx, dy), dayChange.x);
+  if (dayChange.y > 0.0) dayTexel = mix(dayTexel, streamMap(dayTexel, dayCache, dayTiles, p, dx, dy), dayChange.y);
   vec3 photo = pow(max(dayTexel.rgb, vec3(1e-6)), vec3(2.2));
   // Ocean depth (r) and the water mask, rivers and lakes too (g)
   vec4 seaTexel = streamMap(textureGrad(seaMap, p, dx, dy), seaCache, seaTiles, p, dx, dy);
@@ -356,18 +353,6 @@ void main() {
   float depth = 1.0 - seaTexel.r;
   vec3 sea = mix(shallowColor, deepColor, 1.0 - exp(-depth * 3.0 * oceanLook.x)) + photo * oceanLook.y;
   vec3 albedo = min(mix(land, sea, water), vec3(1.0));
-  float tinted = 0.0;
-  vec3 bloomGlow = vec3(0.0);
-  // Plankton: the sea takes the ramp's colour, and the blooms give their own light
-  if (planktonShown > 0.0 && water > 0.0) {
-    vec2 cell = vec2(p.x * planktonGrid.x + planktonGrid.y, p.y * planktonGrid.z + planktonGrid.w);
-    float value = textureGrad(planktonMap, cell, dx * planktonGrid.x, dy * planktonGrid.z).r;
-    vec4 look = textureLod(planktonLook, vec2(value * 255.0 / 256.0 + 0.5 / 256.0, 0.5), 0.0);
-    tinted = look.a * planktonShown * water;
-    albedo = mix(albedo, look.rgb * planktonLookOf.x, tinted);
-    bloomGlow = look.rgb * value * value * tinted * planktonLookOf.y;
-  }
-
   vec4 reliefTexel = streamMap(textureGrad(reliefMap, p, dx, dy), reliefCache, reliefTiles, p, dx, dy);
   vec2 tilt = vec2(slope(reliefTexel.r), slope(reliefTexel.g)) * landLook.w * (1.0 - water);
   vec3 normal = normalize(n - east * tilt.x - north * tilt.y);
@@ -391,9 +376,7 @@ void main() {
   // ---- Light on the surface ----
   float lit = max(dot(normal, sun), 0.0) * smoothstep(-0.12, 0.06, mu);
   vec3 surface = albedo / PI * (sunHere * lit * sunThrough + skyHere);
-  // The blooms' glow: lit from within, under the clouds, softer by day
   float night = 1.0 - smoothstep(-0.12, 0.06, mu);
-  surface += bloomGlow * sunLight * 0.02 * mix(1.0, planktonLookOf.w, night);
 
   // Sun glint: a GGX reflection, its roughness varied like wind on the water
   // No pow() here and no zero-length normalize: Apple GPUs can return NaN for pow(0, y) or a
@@ -495,8 +478,6 @@ void main() {
     if (over > 0.0) surface += auroraGreen * over * auroraLook.y * 0.006 * mix(albedo, vec3(1.0), cloud);
   }
 
-  // The haze over the plankton thinned, so its colours read
-  air *= 1.0 - tinted * planktonLookOf.z;
   color = vec4(min(air + aurora + surface * through, vec3(30000.0)), 0.0);
 }`;
 
@@ -509,7 +490,7 @@ export class Earth {
   /** Whether the city lights are still fading */
   get lightsFading() { return this.lightsShown !== (CONFIG.night.visible ? 1 : 0); }
 
-  constructor(atmosphere: Atmosphere, private textures: GlobeTextures, plankton: Plankton, storms: Storms) {
+  constructor(atmosphere: Atmosphere, private textures: GlobeTextures, storms: Storms) {
     this.pass = new Pass(FRAGMENT, {
       ...atmosphere.uniforms,
       ...textures.uniforms,
@@ -524,7 +505,6 @@ export class Earth {
       cloudLook: { value: [1, 0, 1, 1] }, cloudShape: { value: [0, 0, 0, 0] }, cloudColor: { value: new Color() },
       lightsLook: { value: [1, 1, 1, 1] }, lightsColor: { value: new Color() }, lightsSwitch: { value: new Vector3() }, nightAmbient: { value: new Vector3() },
       airLook: { value: new Vector2() }, borderLook: { value: [1, 1, 1, 0] },
-      ...plankton.uniforms,
       lightsShown: { value: 1 },
       ...storms.uniforms,
     }, {

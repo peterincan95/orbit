@@ -1,5 +1,5 @@
 // A flow as moving streams, like a weather app's wind: particles carried by it
-// (the ERA5 wind, field.ts, or the ocean currents, currents.ts), each leaving a
+// (the wind or the ocean currents, field.ts), each leaving a
 // fading trail of the places it has been. Each use has its own settings in
 // config (CONFIG.wind, CONFIG.currents); a flow with gaps (the sea's, at the
 // land) has its particles born only where it flows, and born again on reaching a gap.

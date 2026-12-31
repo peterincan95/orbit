@@ -27,8 +27,6 @@ export const STRINGS = {
     lights: "City lights",
     wind: "Wind",
     currents: "Ocean currents",
-    plankton: "Plankton",
-    fires: "Wildfires",
   },
 
   // Each look's name is a setting: CONFIG.film.<look>.name
@@ -37,6 +35,8 @@ export const STRINGS = {
   },
 
   settings: {
+    live: "Live",
+    replay: "Replay",
     timeOfDay: "Time of day",
     utc: "UTC",
     dayOfYear: "Day of the year",

@@ -1,5 +1,5 @@
 // How much the clouds hide something on the ground, for layers drawn after
-// the globe (the fires' points, the currents' lines): the same rule as the
+// the globe (the currents' lines): the same rule as the
 // city lights in the earth shader. The clouds are read where the line of sight
 // crosses their layer; thin cloud dims by night.cloudBlock, and deep cloud
 // (cold, tall tops) hides altogether. It reads the earth shader's own uniforms

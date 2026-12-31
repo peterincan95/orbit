@@ -11,3 +11,6 @@ __pycache__/
 
 # Streaming tiles (scripts/prep_tiles.py), about 440 MB
 /public/tiles/
+
+# The live weather, built here to try things out (feed/build.py)
+/public/data/live/

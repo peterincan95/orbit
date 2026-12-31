@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { defineConfig, type PluginOption } from "vite";
 
 export default defineConfig(async ({ command }) => {
@@ -17,7 +18,10 @@ export default defineConfig(async ({ command }) => {
   }
   return {
     base: "./",
-    server: { port: 5199 },
+    // The tiles are tens of thousands of files that never change under the server: watching them stalls it
+    server: { port: 5199, watch: { ignored: ["**/public/tiles/**"] },
+      // In a git worktree node_modules can be a link to the main checkout's
+      fs: { allow: [".", ...(command === "serve" ? [realpathSync("node_modules")] : [])] } },
     build: { chunkSizeWarningLimit: 800 },
     plugins,
   };

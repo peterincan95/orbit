@@ -23,6 +23,11 @@
 // that brings what was in the middle of the globe view to the middle of the
 // ground below the horizon (CONFIG.orbit.centre), heading the way it was, and
 // the camera glides onto it.
+//
+// The path is fixed against the stars, not the ground: as the clock runs the Earth
+// turns beneath it (turn), and beneath the globe view too. The path's place is set from
+// where the sun is overhead, so the orbit starts at sunrise whatever the hour. The globe
+// view leans the globe by CONFIG.view.tilt.
 import { PerspectiveCamera, Vector3 } from "three";
 import { CONFIG } from "../config.js";
 import { DEG, toWorld } from "./geo";
@@ -84,6 +89,10 @@ export class GlobeControls {
   /** A path set by returning from the globe view, in place of the one in config: the place
    * at position 0 and the way it goes there (unit vectors) */
   private path: { a: Vector3; b: Vector3 } | null = null;
+  /** How far round the path has moved over the ground, degrees of longitude (eastwards) */
+  private drift = 0;
+  /** The Earth's turning since the last frame, degrees */
+  private turned = 0;
   /** Gliding back onto the path from where the globe view left the camera */
   private returning: { from: Vector3; heading: number; t: number } | null = null;
 
@@ -147,13 +156,18 @@ export class GlobeControls {
   /** The sun's direction, kept current by the globe: the orbit's start is set by it. */
   sun: Vector3 | null = null;
 
+  /** The Earth turns by some degrees under the camera. */
+  turn(degrees: number) {
+    this.turned += degrees;
+  }
+
   /** A place on the orbit's path: where (unit vector) and which way it's going. */
   orbitPose(position: number, at = new Vector3(), way = new Vector3()) {
     const c = Math.cos(position * DEG), s = Math.sin(position * DEG);
     if (this.path) {
       at.copy(this.path.a).multiplyScalar(c).addScaledVector(this.path.b, s);
       way.copy(this.path.a).multiplyScalar(-s).addScaledVector(this.path.b, c);
-      return { at, way };
+      return this.drifted(at, way);
     }
     const o = CONFIG.orbit;
     const node = toWorld(o.node, 0).normalize();
@@ -161,16 +175,22 @@ export class GlobeControls {
     const q = towards(node, 90).multiplyScalar(Math.cos(o.inclination * DEG)).addScaledVector(UP, Math.sin(o.inclination * DEG));
     at.copy(node).multiplyScalar(c).addScaledVector(q, s);
     way.copy(node).multiplyScalar(-s).addScaledVector(q, c);
-    return { at, way };
+    return this.drifted(at, way);
+  }
+
+  private drifted(at: Vector3, way: Vector3) {
+    return { at: at.applyAxisAngle(UP, this.drift * DEG), way: way.applyAxisAngle(UP, this.drift * DEG) };
   }
 
   /** Puts the camera back at the orbit's start. With CONFIG.orbit.sunrise, the start slides
    * along the path until the horizon ahead has the sun at that angle from overhead. The
    * horizon's distance depends on the window's shape, so this keeps the dawn the same in any. */
-  restartOrbit(from?: { position: number; path?: number[] }) {
+  restartOrbit(from?: { position: number; drift: number; path?: number[] }) {
     const p = from?.path;
     this.path = p?.length === 6 ? { a: new Vector3(p[0], p[1], p[2]), b: new Vector3(p[3], p[4], p[5]) } : null;
     let position = from?.position ?? CONFIG.orbit.start;
+    // config's path is placed from the point under the sun
+    this.drift = from?.drift ?? (this.sun ? Math.atan2(this.sun.x, this.sun.z) / DEG : 0);
     if (!from && this.sun && CONFIG.orbit.sunrise > 0) {
       // The horizon's angle round the globe from below the camera
       const dip = Math.acos(1 / this.horizonView(this.horizonZoom).distance) / DEG;
@@ -199,7 +219,7 @@ export class GlobeControls {
   orbitNow() {
     if (this.orbitAt === null) return null;
     const { a, b } = this.path ?? {};
-    return { position: this.orbitAt, path: a && b ? [a.x, a.y, a.z, b.x, b.y, b.z] : undefined };
+    return { position: this.orbitAt, drift: this.drift, path: a && b ? [a.x, a.y, a.z, b.x, b.y, b.z] : undefined };
   }
 
   /** Whether the orbit flies config's path, so its position is a start config can use */
@@ -233,6 +253,7 @@ export class GlobeControls {
     // It goes the way the view faces, less the look aside
     const way = towards(camera, bearingOf(camera, upThere) - CONFIG.orbit.look);
     this.path = { a: camera, b: way.sub(camera.clone().multiplyScalar(way.dot(camera))).normalize() };
+    this.drift = 0;
     // Started back by what it flies while the view glides, so it's there when the glide ends
     this.orbitAt = (((-CONFIG.orbit.speed * CONFIG.horizon.transition) % 360) + 360) % 360;
   }
@@ -288,6 +309,13 @@ export class GlobeControls {
   /** Moves the camera on by dt seconds. Returns whether it's still moving. */
   update(dt: number, calm = false): boolean {
     const before = { lat: this.lat, lon: this.lon, distance: this.distance };
+    // The Earth turns eastwards: what stays put against the stars goes west over the ground
+    if (this.turned) {
+      this.drift = (this.drift - this.turned) % 360;
+      if (this.free) this.lon -= this.turned;
+      this.returning?.from.applyAxisAngle(UP, -this.turned * DEG);
+      this.turned = 0;
+    }
     const orbiting = !this.free && (CONFIG.orbit.speed > 0 || CONFIG.controls.locked);
     if (orbiting) {
       this.dragging = false;
@@ -346,8 +374,8 @@ export class GlobeControls {
     const globe = this.globeDistance(this.zoom), horizon = this.horizonView(this.horizonZoom);
     this.distance = 1 + Math.exp(Math.log(globe - 1) * (1 - b) + Math.log(horizon.distance - 1) * b);
     this.shift = horizon.shift * b;
-    // The turn eases out the short way round
-    this.roll = this.heading * b;
+    // The turn eases out the short way round, to the globe view's lean
+    this.roll = this.heading * b + CONFIG.view.tilt * (1 - b);
 
     if (dt > 0) {
       this.velocity.lat = (this.lat - before.lat) / dt;

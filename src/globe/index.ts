@@ -7,13 +7,11 @@ import { CONFIG } from "../config.js";
 import { Atmosphere } from "./atmosphere";
 import { GlobeControls } from "./controls";
 import { Earth } from "./earth";
-import { sunDirection, toWorld } from "./geo";
+import { TURN, siderealAngle, sunDirection, toWorld } from "./geo";
 import { Lens, activeLens } from "./lens";
 import { cloudUniforms } from "./cloud-cover";
-import { CurrentField } from "./currents";
-import { WindField } from "./field";
-import { Fires } from "./fires";
-import { Plankton } from "./plankton";
+import { Feed } from "./feed";
+import { CurrentField, WindField } from "./field";
 import { Stars } from "./stars";
 import { Storms } from "./storms";
 import { Streams } from "./streams";
@@ -26,6 +24,10 @@ export interface GlobeLayer {
   update?: (seconds: number, dt: number) => boolean | void;
 }
 
+/** live: the time now and the newest weather. replay: the last 24 hours, playing.
+ * set: the sun where the page put it, the newest weather */
+export type ClockMode = "live" | "replay" | "set";
+
 export type Globe = ReturnType<typeof createGlobe>;
 
 export function createGlobe(canvas: HTMLCanvasElement) {
@@ -36,18 +38,22 @@ export function createGlobe(canvas: HTMLCanvasElement) {
 
   const atmosphere = new Atmosphere();
   const textures = new GlobeTextures(renderer, wake);
-  const field = new WindField(wake);
+  const field = new WindField(() => CONFIG.wind.visible, wake);
   const wind = new Streams(field, atmosphere, () => CONFIG.wind);
-  const plankton = new Plankton();
   const storms = new Storms(renderer, wake);
-  const earth = new Earth(atmosphere, textures, plankton, storms);
-  // The currents and fires go under the clouds, read with the earth shader's own cloud settings
+  const earth = new Earth(atmosphere, textures, storms);
+  // The currents go under the clouds, read with the earth shader's own cloud settings
   const clouds = cloudUniforms(earth.pass.uniforms);
-  const sea = new CurrentField();
+  const sea = new CurrentField(() => CONFIG.currents.visible, wake);
   const currents = new Streams(sea, atmosphere, () => CONFIG.currents, clouds);
-  const fires = new Fires(atmosphere, clouds);
-  // The clouds' clock waits for the ERA5 hours too, so the two stay together
-  storms.waitFor = (hour) => field.has(hour);
+  // The replay waits for the wind and currents too, so they stay together
+  storms.waitFor = (at) => field.has(at) && sea.has(at);
+  storms.ended = () => goLive();
+  const feed = new Feed((latest) => {
+    if (latest.clouds) storms.set(latest.clouds, feed.path);
+    if (latest.wind) field.set(latest.wind, feed.path);
+    if (latest.currents) sea.set(latest.currents, feed.path);
+  });
   const stars = new Stars();
   const lens = new Lens();
   const controls = new GlobeControls(canvas, wake);
@@ -63,9 +69,13 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   const layers = new Set<GlobeLayer>();
   const animations = new Set<(seconds: number, dt: number) => boolean | void>();
 
-  const time = new Date(CONFIG.sun.time);
-  const sun = new Vector3();
-  controls.sun = sun;
+  // The clock, and the sun and sky it sets: as shown, and where they're easing to
+  let mode: ClockMode = "live";
+  const time = new Date();
+  const sun = new Vector3(1, 0, 0), sunGoal = new Vector3(), sunFrom = new Vector3(), axis = new Vector3();
+  let sky = 0, skyGoal = 0, skyFrom = 0;
+  let easing = 1;            // 0–1, how far through the ease
+  controls.sun = sunGoal;
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
   let frame = 0;             // the waiting requestAnimationFrame
@@ -77,12 +87,6 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   let settleAt = 0;
   let cssWidth = 0, cssHeight = 0, ratio = 1;
   let disposed = false;
-  // Data loaded the first time its layer is switched on
-  const onDemand = [
-    { on: () => CONFIG.currents.visible, load: () => sea.load("data/currents/"), started: false },
-    { on: () => CONFIG.plankton.visible, load: () => plankton.load("data/plankton/"), started: false },
-    { on: () => CONFIG.fires.visible, load: () => fires.load("data/fires/"), started: false },
-  ];
   const stats = { frameMs: 0, drawCalls: 0 };
 
   function wake() {
@@ -144,7 +148,6 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     renderer.setClearColor(0x000000, 1);
     renderer.clear();
     renderer.render(background, controls.camera);
-    if (fires.visible) renderer.render(fires.scene, controls.camera);
     if (currents.visible) renderer.render(currents.scene, controls.camera);
     if (wind.visible) renderer.render(wind.scene, controls.camera);
     if (layers.size) renderer.render(foreground, controls.camera);
@@ -167,28 +170,24 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     seconds += dt;
     dirty = false;
 
-    const moving = controls.update(dt, calm.matches);
-    let animating = false;
+    let animating = runClock(dt);
+    const moving = controls.update(dt, calm.matches) || mode === "replay";
     // Map tiles for what's in view now
     const pe = controls.camera.projectionMatrix.elements;
     controls.camera.updateMatrixWorld();
     if (textures.stream(controls.camera, canvas.width, canvas.height, { x: -pe[8], y: -pe[9] }, now)) animating = true;
     for (const layer of layers) if (layer.update?.(seconds, dt)) animating = true;
     for (const step of animations) if (step(seconds, dt)) animating = true;
-    // Satellite clouds, lightning and aurora
+    // Satellite clouds, lightning and aurora (the replay's clock too)
     if (storms.update(seconds, dt, controls.camera.position, calm.matches)) animating = true;
     if (earth.lightsFading) animating = true;
-    // ERA5 wind, ocean currents, plankton and fires
-    field.update(storms.time);
+    // Wind and ocean currents, for the time the clouds are for
+    const weather = mode === "replay" ? time.getTime() : Date.now();
+    field.update(weather);
+    sea.update(weather);
     if (wind.update(dt, controls.camera, sun, calm.matches)) animating = true;
-    for (const data of onDemand) {
-      if (data.started || !data.on()) continue;
-      data.started = true;
-      data.load().then(wake).catch((error) => console.error(error));
-    }
     if (currents.update(dt, controls.camera, sun, calm.matches)) animating = true;
-    if (plankton.update(dt, calm.matches)) animating = true;
-    if (fires.update(seconds, dt, controls.camera.position, sun, ratio * scale, calm.matches)) animating = true;
+    if (textures.updateMonth(dt, calm.matches)) animating = true;
     if (textures.detailReady && textures.uniforms.detailFade.value < 1) {
       textures.uniforms.detailFade.value = Math.min(1, textures.uniforms.detailFade.value + dt / 0.6);
       animating = true;
@@ -210,10 +209,68 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     if (dirty || drifting) frame ||= requestAnimationFrame(tick);
   }
 
-  function setTime(next: Date) {
-    time.setTime(next.getTime());
-    sunDirection(time, sun);
+  /** Shows a time: the sun and sky go there, at once or over CONFIG.live.ease. */
+  function show(next: number, ease = false) {
+    time.setTime(next);
+    sunDirection(time, sunGoal);
+    skyGoal = siderealAngle(time);
+    textures.setMonth(time.getUTCMonth() + 1);
+    if (ease && !calm.matches) {
+      sunFrom.copy(sun);
+      skyFrom = sky;
+      easing = 0;
+    }
+    placeSky(0);
     wake();
+  }
+
+  /** Puts the sun and stars where they're due, or on their way there. */
+  function placeSky(dt: number) {
+    easing = Math.min(1, easing + dt / Math.max(0.05, CONFIG.live.ease));
+    const k = easing * easing * (3 - 2 * easing);
+    const angle = sunFrom.angleTo(sunGoal);
+    if (k >= 1 || angle < 1e-6) sun.copy(sunGoal);
+    else {
+      axis.crossVectors(sunFrom, sunGoal);
+      if (axis.lengthSq() < 1e-9) axis.set(0, 1, 0);
+      sun.copy(sunFrom).applyAxisAngle(axis.normalize(), angle * k);
+    }
+    sky = k >= 1 ? skyGoal : skyFrom + ((((skyGoal - skyFrom) % 360) + 540) % 360 - 180) * k;
+    stars.turnTo(sky);
+  }
+
+  /** Runs the clock on: the Earth turns beneath the camera by as much. */
+  function runClock(dt: number) {
+    const next = mode === "live" ? Date.now() : mode === "replay" ? storms.replayTime : null;
+    if (next !== null && next !== time.getTime()) {
+      controls.turn(((next - time.getTime()) / 1000) * TURN);
+      show(next);
+    }
+    placeSky(dt);
+    return easing < 1;
+  }
+
+  /** The time now, with the newest weather. */
+  function goLive() {
+    storms.live();
+    mode = "live";
+    show(Date.now(), true);
+  }
+
+  /** The last 24 hours, then live again. Nothing to replay: stays as it is. */
+  function replay() {
+    const from = storms.replay();
+    if (from === null) return;
+    mode = "replay";
+    show(from, true);
+  }
+
+  /** Stops the clock at a time of the caller's: the sun only, the weather stays the newest. */
+  function setTime(next: Date) {
+    storms.live();
+    mode = "set";
+    easing = 1;
+    show(next.getTime());
   }
 
   /** Applies CONFIG again: call it after changing a value. */
@@ -227,13 +284,18 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   }
 
   refresh();
-  setTime(time);
+  show(Date.now());
+  // Something to draw now and then, even when nothing moves
+  const minute = setInterval(() => mode === "live" && wake(), 30000);
 
   return {
     controls,
     toWorld,
     get time() { return new Date(time); },
     setTime,
+    goLive,
+    replay,
+    get mode() { return mode; },
     /** Sets the sun by UTC hour (0–24), keeping the date. */
     setHour(hour: number) {
       const next = new Date(time);
@@ -250,12 +312,6 @@ export function createGlobe(canvas: HTMLCanvasElement) {
         wake();
       };
     },
-    /** ERA5 wind, a day keeping time with the clouds, drawn as streams */
-    field,
-    /** Phytoplankton on the sea: setLook for its colours */
-    plankton,
-    /** Wildfire hotspots: setLook for their colours and sizes */
-    fires,
     /** Runs before each frame. Return true to keep the globe drawing. */
     animate(step: (seconds: number, dt: number) => boolean | void) {
       animations.add(step);
@@ -266,17 +322,21 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     wake,
     /** The film look as last drawn, so page elements can match it. */
     film: () => lens.film,
+    /** Resolves once there's a globe to show. Weather that's slow or missing doesn't hold it up:
+     * the still cloud map serves until it comes. */
     load: () => Promise.all([
       textures.load(),
-      CONFIG.clouds.satellite ? storms.load("data/storms/").catch((error) => console.error(error)) : null,
-      field.load("data/era5/").catch((error) => console.error(error)),
+      Promise.race([
+        feed.check().then(() => storms.first()).catch((error) => console.warn(error)),
+        new Promise((resolve) => setTimeout(resolve, 12000)),
+      ]),
     ]),
-    /** The satellite clouds' hour, or null before they load */
-    get weatherTime() { return storms.time; },
+    /** When the newest of each kind of weather is for, or null */
+    weather: () => ({ clouds: storms.newest, wind: field.newest, currents: sea.newest }),
     stats: () => ({
       ...stats, width: canvas.width, height: canvas.height, scale,
-      textureMB: (textures.memory + plankton.bytes + storms.bytes) / 1048576, detail: textures.detailReady,
-      dataMB: (field.bytes + sea.bytes + fires.bytes) / 1048576,
+      textureMB: (textures.memory + storms.bytes) / 1048576, detail: textures.detailReady, month: textures.month,
+      dataMB: (field.bytes + sea.bytes) / 1048576,
       tiles: Object.fromEntries(textures.streams.map((set) => [set.name, set.count])),
     }),
     /** GPU time of one frame in ms, waiting for it to finish. Blocks the page: for tuning only. */
@@ -300,8 +360,8 @@ export function createGlobe(canvas: HTMLCanvasElement) {
       controls.dispose();
       textures.dispose();
       storms.dispose();
-      plankton.dispose();
-      fires.dispose();
+      feed.dispose();
+      clearInterval(minute);
       wind.dispose();
       currents.dispose();
       atmosphere.dispose();
