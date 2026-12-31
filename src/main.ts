@@ -4,6 +4,7 @@ import { CONFIG } from "./config.js";
 import { createGlobe } from "./globe";
 import { FILMS } from "./globe/lens";
 import { STRINGS } from "./strings.js";
+import { createClock, zone } from "./ui/clock";
 import { createFilmUi, markFilmText } from "./ui/film";
 import { playIntro } from "./ui/intro";
 import { createTitleCard } from "./ui/title-card";
@@ -20,13 +21,14 @@ function applyStrings() {
   document.documentElement.style.setProperty("--horizon", String(CONFIG.horizon.position));
   canvas.setAttribute("aria-label", STRINGS.globeLabel);
   nav.setAttribute("aria-label", STRINGS.menu.label);
-  $("menu-toggle").setAttribute("aria-label", STRINGS.menu.label);
-  $("restart").setAttribute("aria-label", STRINGS.restart);
+  for (const [id, text] of [["restart", STRINGS.restart], ["clock-toggle", STRINGS.clock], ["menu-toggle", STRINGS.menu.label]]) {
+    $(id).setAttribute("aria-label", text);
+    $(id).title = text;
+  }
   for (const [id, text] of [["orbit-slower", STRINGS.settings.slower], ["orbit-faster", STRINGS.settings.faster]]) {
     $(id).setAttribute("aria-label", text);
     $(id).title = text;
   }
-  $("restart").title = STRINGS.restart;
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
     const value = element.dataset.copy!.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], STRINGS);
     element.textContent = String(value);
@@ -35,7 +37,7 @@ function applyStrings() {
 
 function start() {
   const globe = createGlobe(canvas);
-  const menu = createMenu(nav, $("menu-toggle"));
+  const menu = createMenu(nav, $("menu-toggle"), canvas);
 
   // ---- Look: the film looks, each replacing every lens setting ----
   const films = CONFIG.film as unknown as Record<string, { name?: string }>;
@@ -55,14 +57,6 @@ function start() {
     filmUi(globe.film());
     return false;
   });
-
-  /** The same UTC time of day on another day of the year. */
-  const onDay = (time: Date, day: number) => {
-    const next = new Date(time);
-    next.setUTCMonth(0, Math.round(Math.min(366, Math.max(1, day))));
-    return next;
-  };
-  const dayOf = (time: Date) => Math.floor((time.getTime() - Date.UTC(time.getUTCFullYear(), 0, 1)) / 86400000) + 1;
 
   // ---- The title card, with its own film effects ----
   const titleCard = createTitleCard($("title"));
@@ -90,19 +84,18 @@ function start() {
   }
   showLayers();
 
-  // ---- Settings: time of day (UTC), moving the sun ----
+  // ---- Settings: time of day (UTC, or the user's own), moving the sun ----
   const timeOfDay = $("time-of-day") as HTMLInputElement;
   const timeValue = $("time-of-day-value");
-  const hourOf = (time: Date) => time.getUTCHours() + time.getUTCMinutes() / 60 + time.getUTCSeconds() / 3600;
   // The hour asked for: the sun eases there (CONFIG.sun.smoothing); null when it's arrived
   let wantedHour: number | null = null;
   const showHour = (hour: number) => {
     const minutes = Math.round(hour * 60) % 1440;
-    timeValue.textContent = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")} ${STRINGS.settings.utc}`;
+    timeValue.textContent = `${String(Math.floor(minutes / 60)).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")} ${zone.name(globe.time)}`;
   };
   const showTimeOfDay = () => {
     wantedHour = null;
-    const hour = hourOf(globe.time);
+    const hour = zone.hourOf(globe.time);
     timeOfDay.value = String(hour);
     showHour(hour);
   };
@@ -113,10 +106,10 @@ function start() {
   });
   globe.animate((_seconds, dt) => {
     if (wantedHour === null) return false;
-    const hour = hourOf(globe.time);
+    const hour = zone.hourOf(globe.time);
     const k = 1 - Math.exp(-dt / Math.max(0.01, CONFIG.sun.smoothing));
     const next = Math.abs(wantedHour - hour) < 0.005 ? wantedHour : hour + (wantedHour - hour) * k;
-    globe.setHour(next);
+    globe.setTime(zone.atHour(globe.time, next));
     if (next === wantedHour) wantedHour = null;
     return true;
   });
@@ -127,11 +120,11 @@ function start() {
   let wantedDay: number | null = null;
   let easedDay = 1;
   const showDate = (day: number) => {
-    dayValue.textContent = onDay(globe.time, day).toLocaleDateString(STRINGS.settings.dateLocale, { day: "numeric", month: "short", timeZone: "UTC" });
+    dayValue.textContent = zone.day(zone.onDay(globe.time, day));
   };
   const showDayOfYear = () => {
     wantedDay = null;
-    easedDay = dayOf(globe.time);
+    easedDay = zone.dayOf(globe.time);
     dayOfYear.value = String(easedDay);
     showDate(easedDay);
   };
@@ -145,7 +138,7 @@ function start() {
     const k = 1 - Math.exp(-dt / Math.max(0.01, CONFIG.sun.smoothing));
     easedDay = Math.abs(wantedDay - easedDay) < 0.5 ? wantedDay : easedDay + (wantedDay - easedDay) * k;
     const day = Math.round(easedDay);
-    if (day !== dayOf(globe.time)) globe.setTime(onDay(globe.time, day));
+    if (day !== zone.dayOf(globe.time)) globe.setTime(zone.onDay(globe.time, day));
     if (easedDay === wantedDay) wantedDay = null;
     return true;
   });
@@ -199,11 +192,25 @@ function start() {
     showTimeOfDay();
     showDayOfYear();
   };
+  // ---- The clock in the corner, and whose time it and the sliders are in ----
+  const updateClock = createClock($("clock-toggle"), $("readout") as unknown as HTMLTimeElement, $("readout-text"),
+    () => (globe.mode === "live" ? new Date() : globe.time));
+  const LOCAL = "orbit.localTime";
+  const localTime = $("local-time") as HTMLInputElement;
+  zone.local = localTime.checked = localStorage.getItem(LOCAL) === "1";
+  localTime.addEventListener("change", () => {
+    zone.local = localTime.checked;
+    localStorage.setItem(LOCAL, zone.local ? "1" : "0");
+    showTimeOfDay();
+    showDayOfYear();
+    updateClock();
+  });
   let shownAt = 0;
   globe.animate((seconds) => {
     if (seconds - shownAt < 0.1 && seconds >= shownAt) return false;
     shownAt = seconds;
     showClock();
+    updateClock();
     return false;
   });
 
@@ -271,31 +278,10 @@ function start() {
   };
 
   // ---- Restart: fades to black and loads again from the beginning, opening and all ----
-  // Restart and the view toggle sit in the bottom corners, there while the pointer moves
   const restart = $("restart");
-  const corners = [...document.querySelectorAll<HTMLElement>(".corner")];
-  const startRestart = () => {
-    let idle = 0;
-    // Touch screens have no pointer to move: there they stay
-    const touch = matchMedia("(hover: none)");
-    const show = () => {
-      if (restarting) return;
-      for (const corner of corners) corner.classList.add("shown");
-      clearTimeout(idle);
-      if (touch.matches) return;
-      idle = window.setTimeout(() => {
-        for (const corner of corners) if (!corner.matches(":hover")) corner.classList.remove("shown");
-      }, CONFIG.restart.idle * 1000);
-    };
-    addEventListener("pointermove", show);
-    addEventListener("pointerdown", show);   // touch screens: a tap
-    for (const corner of corners) corner.addEventListener("pointerleave", show);
-    show();
-  };
   restart.addEventListener("click", () => {
     restarting = true;
     sessionStorage.removeItem(RESUME);
-    restart.classList.remove("shown");
     const veil = $("veil");
     veil.style.transitionDuration = `${CONFIG.restart.fadeToBlack}s`;
     veil.style.opacity = "1";
@@ -322,8 +308,7 @@ function start() {
       return playIntro($("veil"), $("title"), !!resume, titleCard);
     })
     .then(() => {
-      menu.start();
-      startRestart();
+      for (const corner of document.querySelectorAll(".corner")) corner.classList.add("shown");
     })
     .catch((error) => {
       console.error(error);
@@ -341,7 +326,7 @@ function start() {
         fields: editorFields(),
         main: [
           "CONFIG.orbit.inclination", "CONFIG.orbit.node", "CONFIG.orbit.start", "CONFIG.orbit.look", "CONFIG.orbit.sunrise", "CONFIG.orbit.speed", "CONFIG.orbit.centre",
-          "CONFIG.intro.fadeFromBlack", "CONFIG.intro.titleDelay", "CONFIG.intro.titleHold", "CONFIG.menu.revealZone",
+          "CONFIG.intro.fadeFromBlack", "CONFIG.intro.titleDelay", "CONFIG.intro.titleHold",
           "CONFIG.title.color", "CONFIG.title.weight", "CONFIG.title.grain", "CONFIG.title.weave", "CONFIG.title.halation", "CONFIG.title.bloom", "CONFIG.title.flicker", "CONFIG.title.dust",
           "CONFIG.horizon.position", "CONFIG.horizon.zoom", "CONFIG.horizon.curved",
           "CONFIG.live.crossfade", "CONFIG.live.replaySpeed", "CONFIG.live.ease", "CONFIG.view.tilt", "CONFIG.sun.visible", "CONFIG.sun.intensity",

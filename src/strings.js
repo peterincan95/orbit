@@ -14,6 +14,7 @@ export const STRINGS = {
     look: "Look",
     settings: "Settings",
   },
+  clock: "Clock",
   restart: "Restart",
   view: {
     horizon: "Horizon view",
@@ -40,7 +41,8 @@ export const STRINGS = {
     timeOfDay: "Time of day",
     utc: "UTC",
     dayOfYear: "Day of the year",
-    dateLocale: "en-GB",   // how the date reads: "10 Oct"
+    dateLocale: "en-US",   // how dates read: "Oct 10"
+    localTime: "Use local time",
     orbitSpeed: "Orbit speed",
     degreesPerSecond: "°/s",
     slower: "Slower",

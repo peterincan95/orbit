@@ -9,14 +9,13 @@
   <body>
     <canvas id="globe" tabindex="-1" role="img"></canvas>
 
-    <!-- Touch screens: shows and hides the menu (there's no hover to reveal it) -->
-    <button type="button" class="menu-toggle film-ui" id="menu-toggle" aria-controls="menu" aria-expanded="false">
+    <!-- An icon in each corner. Top left: the menu -->
+    <button type="button" class="corner top left film-ui" id="menu-toggle" aria-controls="menu" aria-expanded="false">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
-        <path d="M5 8h14M5 12h14M5 16h14" />
+        <path d="M3.5 5h17M3.5 12h17M3.5 19h17" />
       </svg>
     </button>
-    <nav class="menu film-ui" id="menu">
-      <div class="menu-scrim" aria-hidden="true"></div>
+    <nav class="menu film-ui" id="menu" hidden>
       <div class="menu-group" data-group="layers">
         <button type="button" class="menu-heading" aria-expanded="false" aria-controls="layers-list" data-copy="menu.layers"></button>
         <ul class="menu-list" id="layers-list" hidden>
@@ -47,6 +46,7 @@
             <label for="day-of-year"><span data-copy="settings.dayOfYear"></span><output id="day-of-year-value" for="day-of-year"></output></label>
             <input type="range" id="day-of-year" min="1" max="365" step="1" />
           </li>
+          <li><label class="check"><input type="checkbox" id="local-time" /><span data-copy="settings.localTime"></span></label></li>
           <li class="stepper" role="group" aria-labelledby="orbit-speed-name">
             <span id="orbit-speed-name" data-copy="settings.orbitSpeed"></span>
             <button type="button" id="orbit-slower">
@@ -61,8 +61,17 @@
       </div>
     </nav>
 
-    <!-- Shows the view a click goes to: the globe from the horizon, the horizon from the globe -->
-    <button type="button" class="view-toggle corner film-ui" id="view-toggle" data-shows="globe">
+    <!-- Top right: the clock, and the time it shows -->
+    <time class="readout film-ui" id="readout" hidden><span id="readout-text"></span></time>
+    <button type="button" class="corner top right film-ui" id="clock-toggle" aria-pressed="false">
+      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+        <circle cx="12" cy="12" r="8.5" />
+        <path d="M12 7v5h4" />
+      </svg>
+    </button>
+
+    <!-- Bottom left. Shows the view a click goes to: the globe from the horizon, the horizon from the globe -->
+    <button type="button" class="corner bottom left film-ui" id="view-toggle" data-shows="globe">
       <svg class="icon-globe" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <circle cx="12" cy="12" r="8.5" />
         <ellipse cx="12" cy="12" rx="3.6" ry="8.5" />
@@ -74,7 +83,8 @@
         <path d="M12 3.6v1.2M6.6 9h1.2M16.2 9h1.2M8.2 5.2l.8.8M15.8 5.2l-.8.8" />
       </svg>
     </button>
-    <button type="button" class="restart corner film-ui" id="restart">
+    <!-- Bottom right -->
+    <button type="button" class="corner bottom right film-ui" id="restart">
       <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
         <path d="M4.5 12a7.5 7.5 0 1 0 2.2-5.3" />
         <path d="M4.5 3.8v4.4h4.4" />

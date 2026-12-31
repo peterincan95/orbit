@@ -59,14 +59,10 @@ export const CONFIG = {
   },
 
   menu: {
-    revealZone: 0.33, // 0.1–0.6, share of the screen from the top where the pointer shows the menu
     fadeIn: 0.25, // seconds, 0–3
     fadeOut: 0.25, // seconds, 0–4
-    hideDelay: 0,   // seconds, 0–4, before it fades once the pointer leaves
-    firstHold: 3, // seconds, 0–10, it stays after the opening before following the pointer
   },
   restart: {
-    idle: 2.5, // seconds, 0.5–10, the button fades this long after the pointer stops
     fadeToBlack: 0.8, // seconds, 0–3, before the opening plays again
   },
 
