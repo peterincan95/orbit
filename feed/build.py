@@ -9,14 +9,16 @@ A source that fails keeps the frames it had; the run then ends with an error, so
 GitHub sends its usual email, but whatever did work is already published.
 
 Sources
-  clouds    NOAA GMGSI longwave infrared mosaic, hourly, about 40 minutes old (AWS, no account)
+  clouds    NOAA GMGSI longwave infrared mosaic, hourly, about 40 minutes old (AWS, no account),
+            with GFS's ground temperature and cloud cover to tell cloud from frozen ground
   wind      NOAA GFS 0.25 deg, 10 m wind, every 3 hours, up to 6 h ahead (AWS, no account)
   currents  Copernicus Marine GLOBAL_ANALYSISFORECAST_PHY_001_024, surface, every 3 hours,
             up to 24 h ahead (free account: COPERNICUSMARINE_SERVICE_USERNAME, _PASSWORD)
 
 Writes
-  clouds/<stamp>.webp      4096 x 2048 greyscale, whole globe: GMGSI's infrared count, 0 = no data
-  clouds/<stamp>.json      storm tops, [lon, lat, weight] on a 0.5 deg grid
+  clouds/<stamp>b.webp     4096 x 2048 greyscale, whole globe: GMGSI's infrared count, as if the
+                           ground were nowhere colder than 283 K (warm_ground); 0 = no data
+  clouds/<stamp>b.json     storm tops, [lon, lat, weight] on a 0.5 deg grid
   wind/<stamp>.bin.gz      1440 x 721, 2 bytes a cell: east, north, 0-255 over -40 to 40 m/s
   currents/<stamp>.bin.gz  1440 x 720, 2 int16 a cell: east, north in mm/s, -32768 = land
   latest.json              what there is, with times
@@ -139,6 +141,10 @@ QUALITY = 92
 CELL, CORE_COUNT = 0.5, 212       # storm tops: grid in degrees; infrared count of about 206 K and colder
 GAP_HIGH, GAP_LOW = 254, 5        # counts that are missing data, not cloud
 MOST_MISSING = 0.35               # an hour missing more than this is left out
+MADE = "b"                        # how the pictures are made, in their names: a new letter makes them all again
+GROUND = 283.0                    # K: the app draws anything colder as cloud (CONFIG.clouds.clearAt)
+COLDEST = 200.0                   # K, the coldest cloud tops
+CLEAR_MARGIN, CLOUDY_MARGIN = 10.0, 0.0   # K colder than the ground before it's cloud, where GFS has a clear or an overcast sky
 
 
 def cloud_url(t):
@@ -195,6 +201,46 @@ def fill_gaps(frame, gap, before):
     return frame * (1 - soft) + fill * soft
 
 
+def to_kelvin(count):
+    return np.where(count > 176, 418 - count, (660 - count) / 2)
+
+
+def to_count(kelvin):
+    return np.where(kelvin < 242, 418 - kelvin, 660 - 2 * kelvin)
+
+
+def from_gfs(field):
+    """A GFS field (from 90 N, 0 E) on the pictures' grid, bilinear."""
+    field = np.roll(field, 720, 1).astype(np.float32)
+    y = (np.arange(HEIGHT) + 0.5) * 720 / HEIGHT
+    x = (np.arange(WIDTH) + 0.5) * 1440 / WIDTH
+    r0, c0 = y.astype(int), x.astype(int)
+    fy, fx, c1 = (y - r0)[:, None].astype(np.float32), (x - c0)[None].astype(np.float32), (c0 + 1) % 1440
+    top = field[r0][:, c0] * (1 - fx) + field[r0][:, c1] * fx
+    bottom = field[r0 + 1][:, c0] * (1 - fx) + field[r0 + 1][:, c1] * fx
+    return top * (1 - fy) + bottom * fy
+
+
+def around(field, reach, combine):
+    """Each cell of a GFS field combined with those up to `reach` away."""
+    rows = [field[np.clip(np.arange(len(field)) + d, 0, len(field) - 1)] for d in range(-reach, reach + 1)]
+    return combine([np.roll(row, d, 1) for row in rows for d in range(-reach, reach + 1)], axis=0)
+
+
+def warm_ground(frame, ground, cover):
+    """Frozen ground is as cold as cloud, so the infrared alone can't tell them apart. Cloud is what's
+    colder than the ground below: where that's under GROUND, the difference is stretched to span the
+    range it has over warm ground. Everywhere else the count stays as it was."""
+    # The coldest cell nearby, so cold coasts and peaks aren't taken for cloud
+    ground = from_gfs(around(ground, 1, np.min))
+    cover = from_gfs(around(cover, 2, np.mean)) / 100
+    clear = np.minimum(ground - (CLEAR_MARGIN + (CLOUDY_MARGIN - CLEAR_MARGIN) * np.clip(cover, 0, 1)), GROUND)
+    seen = to_kelvin(frame)
+    stretch = (GROUND - COLDEST) / np.maximum(clear - COLDEST, 25)
+    warmed = np.maximum(GROUND - np.maximum(clear - seen, 0) * stretch, 195)
+    return np.where((clear < GROUND) & (seen < GROUND), to_count(warmed), frame).astype(np.float32)
+
+
 def storm_tops(frame):
     """The share of each 0.5 deg cell that's a storm top, weighted by how cold."""
     per = int(round(CELL * WIDTH / 360))
@@ -208,7 +254,7 @@ def storm_tops(frame):
 
 
 def update_clouds(store, section, now):
-    have = {f["time"]: f for f in section.get("frames", [])}
+    have = {f["time"]: f for f in section.get("frames", []) if re.search(rf"\d{MADE}\.", f["image"])}
     hour = now.replace(minute=0, second=0, microsecond=0)
     hours = [hour - timedelta(hours=h) for h in range(REPLAY_HOURS + 2, -1, -1)]
     # (none older than the replay reaches back from the newest one there already is)
@@ -217,7 +263,7 @@ def update_clouds(store, section, now):
 
     def get(t):
         url = cloud_url(t)
-        return fetch(url) if url else None
+        return (fetch(url), gfs_fields(t, GROUND_FIELDS)[0]) if url else None
 
     before, done = None, 0
     # A few at a time, oldest first, so a first run doesn't hold a day of raw files
@@ -230,6 +276,7 @@ def update_clouds(store, section, now):
             if raw is None:
                 log(f"[clouds] {done}/{len(todo)} {iso(t)} not out yet")
                 continue
+            raw, ground = raw
             data, *grid = read_clouds(raw)
             missing = (data >= GAP_HIGH) | (data <= GAP_LOW)
             if missing.mean() > MOST_MISSING:
@@ -243,14 +290,16 @@ def update_clouds(store, section, now):
                 earlier = [f for when, f in sorted(have.items()) if when < iso(t)]
                 image = store.read(earlier[-1]["image"]) if earlier else None
                 before = np.asarray(Image.open(io.BytesIO(image)).convert("L"), np.float32) if image else None
+            cold = frame
+            frame = warm_ground(frame, *(decode_grib(message) for message in ground))
             frame = fill_gaps(frame, holes, before)
             frame[~covered] = 0
             before = frame
             pixels = np.clip(np.round(frame), 0, 255).astype(np.uint8)
             out = io.BytesIO()
             Image.fromarray(pixels).save(out, "WEBP", quality=QUALITY, method=4)
-            tops = storm_tops(pixels)
-            entry = {"time": iso(t), "image": f"clouds/{stamp(t)}.webp", "storms": f"clouds/{stamp(t)}.json"}
+            tops = storm_tops(np.where(holes, frame, np.minimum(frame, cold)))   # as cold as storms, and not the ground
+            entry = {"time": iso(t), "image": f"clouds/{stamp(t)}{MADE}.webp", "storms": f"clouds/{stamp(t)}{MADE}.json"}
             store.write(entry["image"], out.getvalue())
             store.write(entry["storms"], json.dumps(tops, separators=(",", ":")).encode())
             have[iso(t)] = entry
@@ -259,7 +308,7 @@ def update_clouds(store, section, now):
     if not have:
         raise RuntimeError("no cloud frames")
     newest = max(parse(t) for t in have)
-    section.update(source="NOAA GMGSI longwave infrared", width=WIDTH, height=HEIGHT,
+    section.update(source="NOAA GMGSI longwave infrared, NOAA GFS", width=WIDTH, height=HEIGHT,
                    frames=[f for t, f in sorted(have.items()) if newest - parse(t) <= timedelta(hours=REPLAY_HOURS)])
     if now - newest > timedelta(hours=4):
         raise RuntimeError(f"newest clouds are from {iso(newest)}")
@@ -269,6 +318,8 @@ def update_clouds(store, section, now):
 
 GFS = "https://noaa-gfs-bdp-pds.s3.amazonaws.com"
 WIND_RANGE = 40.0   # m/s
+WIND_FIELDS = "UGRD:10 m above ground:", "VGRD:10 m above ground:"
+GROUND_FIELDS = "TMP:surface:", "TCDC:entire atmosphere:"
 
 
 def steps(now, ahead):
@@ -281,8 +332,8 @@ def steps(now, ahead):
     return times
 
 
-def gfs_wind(t):
-    """East and north wind for a time as GRIB messages, from the newest run that covers it."""
+def gfs_fields(t, fields):
+    """Fields for a time as GRIB messages, from the newest run that covers it."""
     run = t.replace(hour=t.hour // 6 * 6)
     for _ in range(4):
         lead = int((t - run).total_seconds() // 3600)
@@ -293,8 +344,8 @@ def gfs_wind(t):
             run -= timedelta(hours=6)
             continue
         messages = []
-        for name in ("UGRD", "VGRD"):
-            i = next(i for i, line in enumerate(lines) if f":{name}:10 m above ground:" in line)
+        for name in fields:
+            i = next(i for i, line in enumerate(lines) if f":{name}" in line and "ave" not in line)
             messages.append(fetch(url, int(lines[i].split(":")[1]), int(lines[i + 1].split(":")[1]) - 1))
         return messages, run, lead
     raise FileNotFoundError(f"no GFS run covers {iso(t)}")
@@ -320,7 +371,7 @@ def update_wind(store, section, now):
     todo = [t for t in times if iso(t) not in have]
     failed = None
     with ThreadPoolExecutor(3) as pool:
-        jobs = [(t, pool.submit(gfs_wind, t)) for t in todo]
+        jobs = [(t, pool.submit(gfs_fields, t, WIND_FIELDS)) for t in todo]
         for i, (t, job) in enumerate(jobs):
             try:
                 messages, run, lead = job.result()
@@ -397,7 +448,7 @@ def tidy(store, latest, now):
               for key in ("image", "storms", "file") if key in f}
     oldest = stamp(now - timedelta(hours=KEEP_HOURS))
     old = [name for part in ("clouds", "wind", "currents") for name in store.names(part)
-           if name not in listed and re.match(r"\w+/\d{10}\.", name) and name.split("/")[1][:10] < oldest]
+           if name not in listed and re.match(r"\w+/\d{10}[a-z]?\.", name) and name.split("/")[1][:10] < oldest]
     store.delete(old)
     if old:
         log(f"[tidy] {len(old)} old files deleted")

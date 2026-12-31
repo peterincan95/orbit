@@ -4,7 +4,7 @@ Fetches the newest clouds, wind and ocean currents every hour and publishes them
 
 | Layer | Source | Frames |
 |---|---|---|
-| Clouds and storm tops | NOAA GMGSI infrared mosaic (AWS, no account) | hourly, about 40 minutes old |
+| Clouds and storm tops | NOAA GMGSI infrared mosaic, with GFS ground temperature and cloud cover to tell cloud from frozen ground (AWS, no account) | hourly, about 40 minutes old |
 | Wind, 10 m | NOAA GFS 0.25° (AWS, no account) | 3-hourly, to 6 hours ahead |
 | Ocean currents, surface | Copernicus Marine GLOBAL_ANALYSISFORECAST_PHY_001_024 (free account) | 3-hourly, to 24 hours ahead |
 
