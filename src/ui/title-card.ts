@@ -1,7 +1,11 @@
 // The title card: the title and the copyright notice as if printed on film, apart from
-// the globe's own film look. Each runs through an SVG filter that adds grain (fresh every film frame), a red halation round the bright letters,
-// a soft bloom and a flicker. The whole card wanders in the gate (weave), and dust
-// flecks the odd frame. Settings in CONFIG.title.
+// the globe's own film look. Grain (fresh every film frame) fills the letters, over a red
+// halation round them, a soft bloom and a shadow. The whole card can flicker and wander in
+// the gate (weave), and dust flecks the odd frame. Settings in CONFIG.title.
+//
+// The glows are text shadows, drawn once, and the grain is a tile drawn once and moved
+// about, clipped to a copy of the letters. Keep it that way: an SVG filter with fresh noise
+// each frame is redrawn on the CPU in Safari, which is too slow at an iPad's size.
 import { CONFIG } from "../config.js";
 
 const SVG = "http://www.w3.org/2000/svg";
@@ -18,89 +22,83 @@ function wander() {
   return (t: number) => parts.reduce((sum, p) => sum + Math.sin(t * p.rate * Math.PI * 2 + p.phase) * p.weight, 0);
 }
 
-/** One filter, for text at one size: its blurs and grain are set from the font size. */
-function filmFilter(id: string) {
-  const filter = make("filter", { id, x: "-25%", y: "-80%", width: "150%", height: "260%", "color-interpolation-filters": "sRGB" });
-  // (No displacement for rough edges: Chrome draws big filters in tiles, and a
-  // displacement map steps by a pixel where tiles meet)
-  const ink = make("feOffset", { in: "SourceGraphic", result: "ink" });
-  // Grain: grey noise added to the letters, kept inside them
-  const grainNoise = make("feTurbulence", { type: "fractalNoise", numOctaves: 2, result: "noise" });
-  const grey = make("feColorMatrix", {
-    in: "noise", type: "matrix", result: "grey",
-    values: "0.33 0.33 0.33 0 0  0.33 0.33 0.33 0 0  0.33 0.33 0.33 0 0  0 0 0 0 1",
-  });
-  const grainy = make("feComposite", { in: "ink", in2: "grey", operator: "arithmetic", k1: 0, k2: 1, result: "grainy" });
-  const text = make("feComposite", { in: "grainy", in2: "ink", operator: "in", result: "text" });
-  // A shadow under the letters, so they hold over the bright horizon
-  const shadowBlur = make("feGaussianBlur", { in: "SourceAlpha", result: "shadowSoft" });
-  const shadowMove = make("feOffset", { in: "shadowSoft", result: "shadowAt" });
-  const shadow = make("feColorMatrix", { in: "shadowAt", type: "matrix", result: "shadow" });
-  // Halation: light scattered back through the film base, a red glow hugging the letters
-  const haloBlur = make("feGaussianBlur", { in: "ink", result: "haloSoft" });
-  const haloColour = make("feFlood", { result: "haloColour" });
-  const halo = make("feComposite", { in: "haloColour", in2: "haloSoft", operator: "in", result: "halo" });
-  // Bloom: a wide, faint glow in the letters' own colour
-  const bloomBlur = make("feGaussianBlur", { in: "ink", result: "bloomSoft" });
-  const bloom = make("feColorMatrix", { in: "bloomSoft", type: "matrix", result: "bloom" });
-  const merge = make("feMerge", { result: "card" });
-  for (const name of ["shadow", "bloom", "halo", "text"]) merge.append(make("feMergeNode", { in: name }));
-  // Flicker: the whole print a touch brighter or darker each frame
-  const flicker = make("feComponentTransfer", { in: "card" });
-  const channels = ["feFuncR", "feFuncG", "feFuncB"].map((tag) => make(tag as "feFuncR", { type: "linear", slope: 1 }));
-  flicker.append(...channels);
-  filter.append(ink, grainNoise, grey, grainy, text, shadowBlur, shadowMove, shadow,
-    haloBlur, haloColour, halo, bloomBlur, bloom, merge, flicker);
+/** How wide the grain's tile is, in CSS pixels */
+const TILE = 128;
 
-  return {
-    filter,
-    /** Sizes and strengths for text of this many pixels */
-    set(fontPx: number) {
-      const t = CONFIG.title;
-      grainNoise.setAttribute("baseFrequency", String(0.9 / Math.max(0.3, t.grainSize)));
-      grainy.setAttribute("k3", String(t.grain));
-      grainy.setAttribute("k4", String(-t.grain / 2));
-      shadowBlur.setAttribute("stdDeviation", String(fontPx * 0.06));
-      shadowMove.setAttribute("dy", String(fontPx * 0.03));
-      shadow.setAttribute("values", "0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 0.55 0");
-      haloBlur.setAttribute("stdDeviation", String(fontPx * t.halationSize));
-      haloColour.setAttribute("flood-color", t.halationColor);
-      haloColour.setAttribute("flood-opacity", String(Math.min(1, t.halation)));
-      bloomBlur.setAttribute("stdDeviation", String(fontPx * 0.35));
-      bloom.setAttribute("values", `1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 ${t.bloom} 0`);
-    },
-    /** A new film frame: fresh grain and this frame's brightness */
-    frame(seed: number, brightness: number) {
-      grainNoise.setAttribute("seed", String(seed));
-      for (const channel of channels) channel.setAttribute("slope", brightness.toFixed(3));
-    },
-  };
+/** A tile of the title's colour with film grain in it, as an image URL: two octaves of
+ * smooth noise, averaged over three channels so it gathers round the middle. */
+function grainTile(color: string, grain: number, grainSize: number, ratio: number) {
+  const size = Math.round(TILE * ratio), canvas = document.createElement("canvas");
+  canvas.width = canvas.height = size;
+  const context = canvas.getContext("2d")!;
+  context.fillStyle = color;
+  context.fillRect(0, 0, size, size);
+  const image = context.getImageData(0, 0, size, size), data = image.data;
+  const noise = new Float32Array(size * size);
+  const fade = (t: number) => t * t * t * (t * (t * 6 - 15) + 10);
+  for (let layer = 0; layer < 6; layer++) {
+    const octave = layer % 2 + 1;
+    // Whole cells across the tile, so it repeats without a seam
+    const cells = Math.max(1, Math.round(TILE * 0.9 / Math.max(0.3, grainSize))) * octave;
+    const gx = new Float32Array(cells * cells), gy = new Float32Array(cells * cells);
+    for (let i = 0; i < gx.length; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      gx[i] = Math.cos(angle);
+      gy[i] = Math.sin(angle);
+    }
+    for (let y = 0; y < size; y++) {
+      const v = (y + 0.5) / size * cells, y0 = Math.floor(v), fy = v - y0, wy = fade(fy);
+      const top = y0 * cells, bottom = (y0 + 1) % cells * cells;
+      for (let x = 0; x < size; x++) {
+        const u = (x + 0.5) / size * cells, x0 = Math.floor(u), fx = u - x0, wx = fade(fx);
+        const x1 = (x0 + 1) % cells;
+        const a = gx[top + x0] * fx + gy[top + x0] * fy;
+        const b = gx[top + x1] * (fx - 1) + gy[top + x1] * fy;
+        const c = gx[bottom + x0] * fx + gy[bottom + x0] * (fy - 1);
+        const d = gx[bottom + x1] * (fx - 1) + gy[bottom + x1] * (fy - 1);
+        const upper = a + (b - a) * wx, lower = c + (d - c) * wx;
+        noise[y * size + x] += (upper + (lower - upper) * wy) / octave / 6;
+      }
+    }
+  }
+  for (let i = 0; i < noise.length; i++) {
+    for (let k = 0; k < 3; k++) data[i * 4 + k] += noise[i] * grain * 255;
+  }
+  context.putImageData(image, 0, 0);
+  return `url(${canvas.toDataURL()})`;
 }
 
 export function createTitleCard(card: HTMLElement) {
   const frame = card.querySelector<HTMLElement>(".title-frame")!;
   const parts = [...card.querySelectorAll<HTMLElement>("[data-title-part]")];
-  const defs = make("svg", { width: 0, height: 0, "aria-hidden": "true" });
-  defs.style.position = "absolute";
-  const filters = parts.map((part, i) => {
-    const f = filmFilter(`title-film-${i}`);
-    defs.append(f.filter);
-    part.style.filter = `url(#title-film-${i})`;
-    return f;
-  });
-  card.prepend(defs);
   // Dust: drawn over the card for a frame, then gone
   const dust = make("svg", { class: "title-dust", "aria-hidden": "true" });
   frame.append(dust);
 
   const weaveX = wander(), weaveY = wander(), flick = wander();
 
-  /** Applies the colour, weight and filter sizes. */
+  let tile = "";
+  /** Applies the colour, weight, glows and grain. */
   function apply() {
-    const t = CONFIG.title;
+    const t = CONFIG.title, ratio = Math.min(2, devicePixelRatio || 1);
+    const alpha = (color: string, a: number) => `color-mix(in srgb, ${color} ${Math.min(1, a) * 100}%, transparent)`;
     card.style.setProperty("--title-color", t.color);
     card.style.setProperty("--title-weight", String(t.weight));
-    parts.forEach((part, i) => filters[i].set(parseFloat(getComputedStyle(part).fontSize) || 16));
+    // In ems, so they follow the text's size. Halation: light scattered back through the film
+    // base, a red glow hugging the letters. Bloom: a wide, faint glow in their own colour.
+    // Then a shadow, so they hold over the bright horizon
+    card.style.setProperty("--title-glow", [
+      `0 0 ${t.halationSize * 2}em ${alpha(t.halationColor, t.halation)}`,
+      `0 0 0.7em ${alpha(t.color, t.bloom)}`,
+      "0 0.03em 0.12em rgb(0 0 0 / 0.55)",
+    ].join(", "));
+    // The tile only when something in it has changed (this also runs on every resize)
+    const key = [t.color, t.grain, t.grainSize, ratio].join();
+    if (key !== tile) {
+      tile = key;
+      card.style.setProperty("--title-grain", grainTile(t.color, t.grain, t.grainSize, ratio));
+      card.style.setProperty("--title-grain-size", `${TILE}px`);
+    }
   }
 
   function scatterDust(w: number, h: number) {
@@ -133,7 +131,7 @@ export function createTitleCard(card: HTMLElement) {
     }
   }
 
-  let running = 0, last = -1, seed = 1;
+  let running = 0, last = -1;
   function tick(now: number) {
     const t = CONFIG.title, seconds = now / 1000;
     // Only while it shows, and only on a new film frame
@@ -148,8 +146,10 @@ export function createTitleCard(card: HTMLElement) {
       frame.style.translate = `${x.toFixed(2)}px ${y.toFixed(2)}px`;
       // Flicker: a slow pulse and frame-to-frame unevenness
       const brightness = 1 + (flick(seconds * 3) * 0.5 + (Math.random() - 0.5)) * t.flicker;
-      seed = (seed * 48271) % 2147483647;
-      for (const f of filters) f.frame(seed % 10000, brightness);
+      frame.style.filter = t.flicker > 0 ? `brightness(${brightness.toFixed(3)})` : "";
+      // Fresh grain: the tile somewhere else, for each line of text
+      const at = () => `${Math.floor(Math.random() * TILE)}px`;
+      for (const part of parts) part.style.setProperty("--title-grain-at", `${at()} ${at()}`);
       scatterDust(w, h);
     }
     running = requestAnimationFrame(tick);
@@ -159,14 +159,18 @@ export function createTitleCard(card: HTMLElement) {
     cancelAnimationFrame(running);
     running = 0;
     dust.replaceChildren();
+    // Hidden, its layers take no memory
+    card.style.visibility = "hidden";
   };
 
   addEventListener("resize", apply);
   apply();
+  stop();
   return {
     apply,
     /** Runs the frame effects: from the title coming in till it's gone. */
     start() {
+      card.style.visibility = "";
       if (!running) running = requestAnimationFrame(tick);
     },
     stop,

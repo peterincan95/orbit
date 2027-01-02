@@ -33,6 +33,8 @@ function applyStrings() {
   for (const element of document.querySelectorAll<HTMLElement>("[data-copy]")) {
     const value = element.dataset.copy!.split(".").reduce<unknown>((at, key) => (at as Record<string, unknown>)[key], STRINGS);
     element.textContent = String(value);
+    // The title card's grain fills a copy of the text
+    if (element.dataset.titlePart != null) element.dataset.titlePart = String(value);
   }
 }
 

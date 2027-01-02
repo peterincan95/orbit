@@ -68,25 +68,47 @@ body {
 .title-frame {
   position: absolute;
   inset: 0;
+  will-change: transform;
+}
+
+/* The letters themselves are the copy below; the text draws only its glows
+   (from CONFIG.title), once. The copy is a layer of its own, so moving the grain
+   each film frame doesn't draw the glows again */
+[data-title-part] {
+  color: transparent;
+  text-shadow: var(--title-glow, none);
+}
+
+[data-title-part]::after {
+  content: attr(data-title-part);
+  position: absolute;
+  inset: 0;
+  padding: inherit;
+  background: var(--title-color, #ffc20e) var(--title-grain, none) var(--title-grain-at, 0 0) / var(--title-grain-size, 128px) repeat;
+  background-clip: text;
+  -webkit-background-clip: text;
+  text-shadow: none;
+  will-change: transform;
 }
 
 .title-name {
   position: absolute;
-  left: 0;
-  right: 0;
-  width: fit-content;
-  margin: 0 auto;
+  /* Centred by its own middle, which holds even if it's wider than the screen */
+  left: 50%;
+  width: max-content;
+  margin: 0;
   /* On the horizon, the letters' feet dipping into the glow (--horizon from CONFIG.horizon.position) */
   top: calc((1 - var(--horizon, 0.5)) * 100%);
   /* Letter spacing adds space after the last letter too: pad the start to match */
   padding-left: 0.96em;
-  font-size: clamp(52px, 8vw, 160px);
+  /* On phones, sized to fit the width */
+  font-size: clamp(min(52px, 10.5vw), 8vw, 160px);
   font-weight: var(--title-weight, 700);
   letter-spacing: 0.96em;
   line-height: 1;
   text-transform: uppercase;
   white-space: nowrap;
-  transform: translateY(-62%);
+  transform: translate(-50%, -62%);
 }
 
 /* The copyright line at the foot of the card */
